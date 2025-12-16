@@ -1,0 +1,169 @@
+from flask import Blueprint, request, jsonify
+from app.controllers.script_controller import ScriptController
+from app.controllers.character_controller import CharacterController
+from app.controllers.panel_controller import PanelController
+from app.controllers.page_controller import PageController
+from app.services.mongo_service import MongoService
+
+api_bp = Blueprint("api", __name__)
+
+script_ctrl = ScriptController()
+char_ctrl = CharacterController()
+panel_ctrl = PanelController()
+page_ctrl = PageController()
+mongo = MongoService()
+
+@api_bp.route("/chat/<project_id>", methods=["GET"])
+def get_chat(project_id):
+    messages = mongo.get_chat(project_id)
+    for m in messages:
+        m["_id"] = str(m["_id"])
+        m["project_id"] = str(m["project_id"])
+    return jsonify(messages)
+
+@api_bp.route("/project", methods=["POST"])
+def create_project():
+    data = request.get_json()
+    user_id = data.get("user_id")
+    concept = data.get("concept")  # Changed from 'story' to 'concept'
+    if not user_id or not concept:
+        return jsonify({"error": "user_id and concept required"}), 400
+    result = script_ctrl.create_project_with_story(user_id, concept)
+    return jsonify(result), 201
+
+@api_bp.route("/project/<project_id>", methods=["GET"])
+def get_project(project_id):
+    """Get project by ID - allows frontend to resume after refresh"""
+    project = mongo.get_project(project_id)
+    if not project:
+        return jsonify({"error": "Project not found"}), 404
+    # Convert ObjectId to string for JSON serialization
+    project["_id"] = str(project["_id"])
+    if "user_id" in project:
+        project["user_id"] = str(project["user_id"])
+    return jsonify(project), 200
+
+
+# Story endpoints
+@api_bp.route("/story/generate/<project_id>", methods=["POST"])
+def generate_story(project_id):
+    from app.controllers.story_controller import StoryController
+    story_ctrl = StoryController()
+    result = story_ctrl.generate_story_from_concept(project_id)
+    return jsonify(result)
+
+@api_bp.route("/story/update/<project_id>", methods=["POST"])
+def update_story(project_id):
+    from app.controllers.story_controller import StoryController
+    story_ctrl = StoryController()
+    data = request.get_json()
+    story_text = data.get("story", "")
+    result = story_ctrl.update_story(project_id, story_text)
+    return jsonify(result)
+
+@api_bp.route("/story/approve/<project_id>", methods=["POST"])
+def approve_story(project_id):
+    from app.controllers.story_controller import StoryController
+    story_ctrl = StoryController()
+    result = story_ctrl.approve_story(project_id)
+    return jsonify(result)
+
+@api_bp.route("/story/edit/<project_id>", methods=["POST"])
+def edit_story(project_id):
+    from app.controllers.story_controller import StoryController
+    story_ctrl = StoryController()
+    data = request.get_json()
+    prompt = data.get("prompt", "")
+    current_story = data.get("current_story", "")
+    result = story_ctrl.edit_story_by_prompt(project_id, prompt, current_story)
+    return jsonify(result)
+
+@api_bp.route("/script/generate/<project_id>", methods=["POST"])
+def generate_script(project_id):
+    result = script_ctrl.generate_script(project_id)
+    return jsonify(result)
+
+@api_bp.route("/script/approve/<project_id>", methods=["POST"])
+def approve_script(project_id):
+    result = script_ctrl.approve_script(project_id)
+    return jsonify(result)
+
+@api_bp.route("/script/update/<project_id>", methods=["POST"])
+def update_script(project_id):
+    data = request.get_json()
+    script = data.get("script", [])
+    result = script_ctrl.update_script(project_id, script)
+    return jsonify(result)
+
+@api_bp.route("/script/edit/<project_id>", methods=["POST"])
+def edit_script(project_id):
+    data = request.get_json()
+    prompt = data.get("prompt", "")
+    result = script_ctrl.edit_script_by_prompt(project_id, prompt)
+    return jsonify(result)
+
+@api_bp.route("/script/increase-panels/<project_id>", methods=["POST"])
+def increase_panels(project_id):
+    from app.controllers.panel_count_controller import PanelCountController
+    panel_count_ctrl = PanelCountController()
+    data = request.get_json()
+    requested_count = data.get("panel_count", 0)
+    result = panel_count_ctrl.request_more_panels(project_id, requested_count)
+    return jsonify(result)
+
+@api_bp.route("/characters/generate/<project_id>", methods=["POST"])
+def generate_characters(project_id):
+    result = char_ctrl.generate_characters_from_script(project_id)
+    return jsonify(result)
+
+@api_bp.route("/characters/extract/<project_id>", methods=["POST"])
+def extract_characters(project_id):
+    result = char_ctrl.extract_and_create_placeholders(project_id)
+    return jsonify(result)
+
+@api_bp.route("/characters/generate-single/<project_id>", methods=["POST"])
+def generate_single_character(project_id):
+    data = request.get_json(silent=True) or {}
+    char_id = data.get("character_id")
+    # Reuse regenerate to generate initial image
+    result = char_ctrl.regenerate_character(project_id, char_id)
+    return jsonify(result)
+
+@api_bp.route("/characters/regenerate/<project_id>/<character_id>", methods=["POST"])
+def regenerate_character(project_id, character_id):
+    data = request.get_json(silent=True) or {}
+    custom_prompt = data.get("prompt")
+    result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt)
+    return jsonify(result)
+
+@api_bp.route("/characters/status/<project_id>/<character_id>", methods=["GET"])
+def get_character_status(project_id, character_id):
+    result = char_ctrl.get_character_status(project_id, character_id)
+    return jsonify(result)
+
+@api_bp.route("/characters/approve/<project_id>", methods=["POST"])
+def approve_characters(project_id):
+    result = char_ctrl.approve_characters(project_id)
+    return jsonify(result)
+
+@api_bp.route("/panels/generate/<project_id>", methods=["POST"])
+def generate_panels(project_id):
+    result = panel_ctrl.generate_all_panels(project_id)
+    return jsonify(result)
+
+@api_bp.route("/panels/edit/<project_id>/<panel_id>", methods=["POST"])
+def edit_panel(project_id, panel_id):
+    data = request.get_json()
+    prompt = data.get("prompt", "")
+    result = panel_ctrl.regenerate_panel_by_prompt(project_id, panel_id, prompt)
+    return jsonify(result)
+
+@api_bp.route("/pdf/generate/<project_id>", methods=["POST"])
+def generate_pdf(project_id):
+    result = page_ctrl.layout_and_stitch(project_id)
+    return jsonify(result)
+
+@api_bp.route("/pages/stitch/<project_id>", methods=["POST"])
+def stitch_pages(project_id):
+    result = page_ctrl.layout_and_stitch(project_id)
+    return jsonify(result)

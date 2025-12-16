@@ -1,0 +1,1362 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Comic Flow - AI Comic Generator</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #FF2E63;
+            --secondary: #08D9D6;
+            --bg: #1A1A1D;
+            --card: #252A34;
+            --text: #EAEAEA;
+            --success: #00D084;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Outfit', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 2rem;
+        }
+
+        h1 {
+            font-size: 3.5rem;
+            font-weight: 800;
+            background: linear-gradient(to right, var(--secondary), var(--primary));
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-align: center;
+            margin-bottom: 0.5rem;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            margin-bottom: 3rem;
+        }
+
+        .phase {
+            background: var(--card);
+            border-radius: 20px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            border: 2px solid transparent;
+            transition: 0.3s;
+        }
+
+        .phase.locked {
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        .phase.approved {
+            border-color: var(--success);
+        }
+
+        .phase-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .phase-title {
+            font-size: 1.8rem;
+            font-weight: 600;
+            color: var(--secondary);
+        }
+
+        .phase-status {
+            padding: 0.5rem 1rem;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            font-weight: 600;
+        }
+
+        .status-pending {
+            background: rgba(255, 165, 0, 0.2);
+            color: orange;
+        }
+
+        .status-approved {
+            background: rgba(0, 208, 132, 0.2);
+            color: var(--success);
+        }
+
+        textarea {
+            width: 100%;
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            padding: 1rem;
+            color: white;
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.1rem;
+            resize: vertical;
+            min-height: 120px;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: var(--secondary);
+        }
+
+        .btn {
+            background: linear-gradient(135deg, var(--secondary), #00A8A5);
+            color: var(--bg);
+            border: none;
+            padding: 0.8rem 1.5rem;
+            border-radius: 50px;
+            font-weight: 800;
+            font-size: 1rem;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            transition: 0.2s;
+            margin-top: 1rem;
+        }
+
+        .btn:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(8, 217, 214, 0.3);
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-approve {
+            background: linear-gradient(135deg, var(--success), #00A86B);
+        }
+
+        .btn-secondary {
+            background: linear-gradient(135deg, #6C757D, #495057);
+            margin-left: 1rem;
+        }
+
+        .script-panel {
+            background: rgba(0, 0, 0, 0.2);
+            padding: 1rem;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            border-left: 3px solid var(--primary);
+        }
+
+        .char-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(450px, 1fr));
+            gap: 1.5rem;
+            margin-top: 1rem;
+        }
+
+        .char-card {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 12px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .char-card img {
+            width: 100%;
+            aspect-ratio: 1;
+            object-fit: cover;
+        }
+
+        .char-info {
+            padding: 1rem;
+        }
+
+        .char-name {
+            font-weight: 600;
+            color: var(--secondary);
+            margin-bottom: 0.5rem;
+        }
+
+        .btn-regen {
+            width: 100%;
+            margin-top: 0.5rem;
+            background: linear-gradient(135deg, var(--primary), #C70039);
+            padding: 0.5rem;
+            font-size: 0.9rem;
+        }
+
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top-color: white;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* Dialogue Box Styles */
+        .panel-container {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 1;
+        }
+
+        .panel-container img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 12px 12px 0 0;
+        }
+
+        .dialogue-box {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.95);
+            border: 2px solid black;
+            border-radius: 8px;
+            padding: 0.5rem;
+            min-width: 60px;
+            max-width: 65%;
+            cursor: move;
+            z-index: 10;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+            font-family: 'Comic Sans MS', 'Outfit', cursive;
+            font-size: 0.75rem;
+            color: #000;
+            font-weight: 600;
+            line-height: 1.2;
+            user-select: none;
+            resize: both;
+            overflow: auto;
+        }
+
+        .dialogue-box.dragging {
+            opacity: 0.8;
+            cursor: grabbing;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Comic Flow</h1>
+    <div class="subtitle">From Concept to Comic in 5 Steps</div>
+
+    <!-- Phase 0: Concept Input -->
+    <div class="phase" id="phase-concept">
+        <div class="phase-header">
+            <div class="phase-title">📝 Step 1: Your Concept</div>
+        </div>
+        <textarea id="concept-input" placeholder="Enter your 1-2 line story concept..."></textarea>
+        <button class="btn" onclick="startProject()">Create Project</button>
+    </div>
+
+    <!-- Phase 1: Story -->
+    <div class="phase locked" id="phase-story">
+        <div class="phase-header">
+            <div class="phase-title">📖 Step 2: Story Expansion</div>
+            <div class="phase-status status-pending" id="story-status">Pending</div>
+        </div>
+        <div id="story-loading" class="hidden">
+            <div class="loading"></div> Generating story...
+        </div>
+        <textarea id="story-text" rows="8" class="hidden"></textarea>
+        <div id="story-actions" class="hidden">
+            <div style="margin-top:1rem; padding:1rem; background:rgba(0,0,0,0.2); border-radius:8px;">
+                <strong style="color:var(--secondary);">✨ Edit by AI Prompt</strong>
+                <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+                    <input type="text" id="story-edit-prompt"
+                        placeholder="e.g., 'Make it more dramatic' or 'Add more detail about the setting'"
+                        style="flex:1; padding:0.5rem; border-radius:8px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.2); color:white; font-family:'Outfit',sans-serif;">
+                    <button class="btn" onclick="editStoryByPrompt()"
+                        style="margin:0; padding:0.5rem 1.5rem;">Send</button>
+                </div>
+            </div>
+            <button class="btn btn-secondary" onclick="updateStory()">Save Manual Edits</button>
+            <button class="btn btn-approve" onclick="approveStory()">Approve & Lock Story</button>
+        </div>
+    </div>
+
+    <!-- Phase 2: Script -->
+    <div class="phase locked" id="phase-script">
+        <div class="phase-header">
+            <div class="phase-title">🎬 Step 3: Script Generation</div>
+            <div class="phase-status status-pending" id="script-status">Pending</div>
+        </div>
+        <div id="script-loading" class="hidden">
+            <div class="loading"></div> Generating script...
+        </div>
+        <div id="script-output"></div>
+        <div id="script-actions" class="hidden">
+            <div style="margin-top:1rem; padding:1rem; background:rgba(0,0,0,0.2); border-radius:8px;">
+                <strong style="color:var(--secondary);">✨ Edit Script by AI Prompt</strong>
+                <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+                    <input type="text" id="script-edit-prompt"
+                        placeholder="e.g., 'Add more action in panel 3' or 'Make dialogue more emotional'"
+                        style="flex:1; padding:0.5rem; border-radius:8px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.2); color:white; font-family:'Outfit',sans-serif;">
+                    <button class="btn" onclick="editScriptByPrompt()"
+                        style="margin:0; padding:0.5rem 1.5rem;">Send</button>
+                </div>
+            </div>
+            <button class="btn btn-approve" onclick="approveScript()">Approve & Lock Script</button>
+        </div>
+    </div>
+
+    <!-- Phase 3: Characters -->
+    <div class="phase locked" id="phase-characters">
+        <div class="phase-header">
+            <div class="phase-title">👥 Step 4: Character Design</div>
+            <div class="phase-status status-pending" id="char-status">Pending</div>
+        </div>
+        <div id="char-loading" class="hidden">
+            <div class="loading"></div> Generating characters...
+        </div>
+        <div id="char-output" class="char-grid"></div>
+        <div id="char-actions" class="hidden">
+            <button class="btn btn-approve" onclick="approveCharacters()">Lock All Characters</button>
+        </div>
+    </div>
+
+    <!-- Phase 4.5: Cover Art -->
+    <div class="phase locked" id="phase-cover">
+        <div class="phase-header">
+            <div class="phase-title">🖼️ Step 4.5: Cover Art</div>
+            <div class="phase-status status-pending" id="cover-status">Pending</div>
+        </div>
+        <div id="cover-loading" class="hidden">
+            <div class="loading"></div> Generating cover art...
+        </div>
+
+        <div id="cover-container" class="hidden"
+            style="display:flex; flex-direction:column; align-items:center; gap:1rem;">
+            <div
+                style="position:relative; width:400px; aspect-ratio:1; background:#222; border-radius:12px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,0.5);">
+                <img id="cover-image" src="" style="width:100%; height:100%; object-fit:cover;"
+                    onerror="this.style.display='none'">
+                <div id="cover-loader-overlay" class="hidden"
+                    style="position:absolute; inset:0; background:rgba(0,0,0,0.7); display:flex; align-items:center; justify-content:center; color:white; font-weight:bold;">
+                    ⏳ Generating...
+                </div>
+            </div>
+
+            <div id="cover-controls"
+                style="width:100%; max-width:500px; background:rgba(0,0,0,0.2); padding:1rem; border-radius:12px;">
+                <input type="text" id="cover-prompt-input"
+                    placeholder="e.g. 'More epic, darker theme, huge title space'"
+                    style="width:100%; padding:0.8rem; margin-bottom:0.5rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.2); border-radius:8px; color:white; font-family:'Outfit',sans-serif;">
+                <div style="display:flex; gap:0.5rem; justify-content:center;">
+                    <button class="btn btn-regen" id="btn-regen-cover" onclick="regenerateCover()">🔄
+                        Regenerate</button>
+                    <button class="btn btn-approve" id="btn-approve-cover" onclick="approveCover()" disabled
+                        style="opacity:0.5; cursor:not-allowed;">✅ Approve Cover</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Phase 4: Panels -->
+    <div class="phase locked" id="phase-panels">
+        <div class="phase-header">
+            <div class="phase-title">🎨 Step 5: Panel Generation (Page by Page)</div>
+        </div>
+        <div id="panel-loading" class="hidden">
+            <div class="loading"></div> <span id="panel-loading-text">Generating panels...</span>
+        </div>
+        <div id="panel-page-info"
+            style="margin-bottom:1rem; padding:1rem; background:rgba(8,217,214,0.1); border-radius:8px;" class="hidden">
+            <strong>Page <span id="current-page-num">1</span></strong> - Panels <span id="page-panel-range"></span>
+        </div>
+        <div id="panel-output" class="char-grid"></div>
+        <div id="panel-actions" class="hidden">
+            <button class="btn" onclick="approvePageAndContinue()" id="btn-next-page">Approve Page & Continue</button>
+            <button class="btn btn-approve" onclick="finalizePanels()" id="btn-finalize" class="hidden">Finalize All
+                Panels</button>
+        </div>
+    </div>
+
+    <!-- Phase 5: Final PDF -->
+    <div class="phase locked" id="phase-pdf">
+        <div class="phase-header">
+            <div class="phase-title">📚 Final Comic</div>
+        </div>
+        <div id="pdf-output"></div>
+    </div>
+
+    <script>
+        let projectId = null;
+        let currentStory = "";
+        let currentScript = [];
+
+        // SVG placeholder for loading states
+        const placeholderUrl = 'data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22512%22%20height%3D%22512%22%20viewBox%3D%220%200%20512%20512%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20fill%3D%22%23222%22%2F%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20font-family%3D%22sans-serif%22%20font-size%3D%2224%22%20fill%3D%22%2308D9D6%22%20text-anchor%3D%22middle%22%20dy%3D%22.3em%22%3EPending...%3C%2Ftext%3E%3C%2Fsvg%3E';
+
+        // API Helper
+        async function apiCall(endpoint, method = 'POST', body = null) {
+            const options = {
+                method,
+                headers: { 'Content-Type': 'application/json' }
+            };
+            if (body) options.body = JSON.stringify(body);
+            const res = await fetch(`http://localhost:5000/api/v1${endpoint}`, options);
+            return res.json();
+        }
+
+        // Step 1: Create Project
+        async function startProject() {
+            const concept = document.getElementById('concept-input').value;
+            if (!concept) return alert('Please enter a concept');
+
+            const res = await apiCall('/project', 'POST', {
+                user_id: 'user_' + Date.now(),
+                concept: concept
+            });
+
+            projectId = res.project_id;
+            document.getElementById('phase-concept').classList.add('approved');
+            document.getElementById('phase-story').classList.remove('locked');
+
+            // Auto-generate story
+            generateStory();
+        }
+
+        // Step 2: Story
+        async function generateStory() {
+            document.getElementById('story-loading').classList.remove('hidden');
+            const loadingDiv = document.getElementById('story-loading');
+
+            // Setup Stream Log
+            let streamLog = document.getElementById('story-stream-log');
+            if (!streamLog) {
+                streamLog = document.createElement('div');
+                streamLog.id = 'story-stream-log';
+                streamLog.style = "font-family:monospace; font-size:0.9rem; background:rgba(0,0,0,0.3); color:#08D9D6; padding:1rem; margin-top:1rem; border-radius:8px; max-height:200px; overflow-y:auto; white-space:pre-wrap; text-align:left;";
+                loadingDiv.appendChild(streamLog);
+            }
+            streamLog.textContent = "Writing story...";
+            streamLog.classList.remove('hidden');
+
+            const evtSource = new EventSource(`/api/v1/stream/story/generate/${projectId}`);
+            let hasReceivedData = false;
+
+            evtSource.onmessage = function (e) {
+                try {
+                    const msg = JSON.parse(e.data);
+                    if (msg.type === 'chunk') {
+                        hasReceivedData = true;
+                        streamLog.textContent += msg.data;
+                        streamLog.scrollTop = streamLog.scrollHeight;
+                    } else if (msg.type === 'complete') {
+                        evtSource.close();
+                        currentStory = msg.data;
+
+                        document.getElementById('story-loading').classList.add('hidden');
+                        document.getElementById('story-text').classList.remove('hidden');
+                        document.getElementById('story-text').value = currentStory;
+                        document.getElementById('story-actions').classList.remove('hidden');
+                    } else if (msg.type === 'error') {
+                        evtSource.close();
+                        console.error("Stream error:", msg.message);
+                        if (!hasReceivedData) fallbackStoryREST();
+                    }
+                } catch (err) { console.error(err); }
+            };
+
+            evtSource.onerror = function (err) {
+                console.error("EventSource failed:", err);
+                evtSource.close();
+                if (!hasReceivedData) fallbackStoryREST();
+            };
+        }
+
+        async function fallbackStoryREST() {
+            const streamLog = document.getElementById('story-stream-log');
+            if (streamLog) streamLog.textContent += "\n\n⚠️ Streaming failed. Switching to standard generation...";
+
+            const res = await apiCall(`/story/generate/${projectId}`, 'POST');
+
+            currentStory = res.story;
+            document.getElementById('story-loading').classList.add('hidden');
+            document.getElementById('story-text').classList.remove('hidden');
+            document.getElementById('story-text').value = currentStory;
+            document.getElementById('story-actions').classList.remove('hidden');
+        }
+
+        async function updateStory() {
+            const newStory = document.getElementById('story-text').value;
+            await apiCall(`/story/update/${projectId}`, 'POST', { story: newStory });
+            currentStory = newStory;
+            alert('Story updated!');
+        }
+
+        async function approveStory() {
+            await apiCall(`/story/approve/${projectId}`, 'POST');
+            document.getElementById('phase-story').classList.add('approved');
+            document.getElementById('story-status').textContent = 'Approved';
+            document.getElementById('story-status').className = 'phase-status status-approved';
+            document.getElementById('story-text').disabled = true;
+            document.getElementById('story-actions').classList.add('hidden');
+            document.getElementById('phase-script').classList.remove('locked');
+
+            // Auto-generate script
+            generateScript();
+        }
+
+        async function editStoryByPrompt() {
+            const prompt = document.getElementById('story-edit-prompt').value;
+            if (!prompt) return alert('Please enter an editing instruction');
+
+            document.getElementById('story-loading').classList.remove('hidden');
+
+            // Call backend to edit story
+            const res = await apiCall(`/story/edit/${projectId}`, 'POST', {
+                prompt: prompt,
+                current_story: document.getElementById('story-text').value
+            });
+
+            if (res.story) {
+                document.getElementById('story-text').value = res.story;
+                currentStory = res.story;
+                document.getElementById('story-edit-prompt').value = '';
+            }
+
+            document.getElementById('story-loading').classList.add('hidden');
+        }
+
+        // Step 3: Script
+        let minPanels = 8;
+
+        async function generateScript() {
+            document.getElementById('script-loading').classList.remove('hidden');
+            const loadingDiv = document.getElementById('script-loading');
+
+            // Setup Stream Display
+            let streamLog = document.getElementById('script-stream-log');
+            if (!streamLog) {
+                streamLog = document.createElement('div');
+                streamLog.id = 'script-stream-log';
+                streamLog.style = "font-family:monospace; font-size:0.9rem; background:rgba(0,0,0,0.3); color:#08D9D6; padding:1rem; margin-top:1rem; border-radius:8px; max-height:200px; overflow-y:auto; white-space:pre-wrap; text-align:left;";
+                loadingDiv.appendChild(streamLog);
+            }
+            streamLog.textContent = "Writing script...\n";
+            streamLog.classList.remove('hidden');
+
+            // Use SSE
+            const evtSource = new EventSource(`/api/v1/stream/script/generate/${projectId}`);
+            let hasReceivedData = false;
+
+            evtSource.onmessage = function (e) {
+                try {
+                    const msg = JSON.parse(e.data);
+                    if (msg.type === 'chunk') {
+                        hasReceivedData = true;
+                        streamLog.textContent += msg.data;
+                        streamLog.scrollTop = streamLog.scrollHeight;
+                    } else if (msg.type === 'complete') {
+                        evtSource.close();
+                        currentScript = msg.data.panels;
+                        minPanels = msg.data.min_panels || 8;
+                        document.getElementById('script-loading').classList.add('hidden');
+                        displayScript();
+                        document.getElementById('script-actions').classList.remove('hidden');
+                    } else if (msg.type === 'error') {
+                        evtSource.close();
+                        console.error("Stream error:", msg.message);
+                        alert("Error: " + msg.message);
+                        document.getElementById('script-loading').classList.add('hidden');
+                    }
+                } catch (err) {
+                    console.error("Stream parse error:", err);
+                }
+            };
+
+            evtSource.onerror = function (err) {
+                console.warn("SSE connection error:", err);
+                evtSource.close();
+                if (!hasReceivedData) {
+                    streamLog.textContent += "\n⚠️ Stream failed, falling back to REST...\n";
+                    fallbackToREST();
+                }
+            };
+
+            async function fallbackToREST() {
+                const res = await apiCall(`/script/generate/${projectId}`, 'POST');
+                document.getElementById('script-loading').classList.add('hidden');
+                if (res.error) {
+                    alert(res.error);
+                    return;
+                }
+                currentScript = res.panels;
+                minPanels = res.min_panels || 8;
+                displayScript();
+                document.getElementById('script-actions').classList.remove('hidden');
+            }
+        }
+
+        function displayScript() {
+            const container = document.getElementById('script-output');
+            container.innerHTML = `
+                <div style="background:rgba(8,217,214,0.1); padding:1rem; border-radius:8px; margin-bottom:1.5rem;">
+                    <strong>📊 Script Analysis:</strong> 
+                    ${currentScript.length} panels generated 
+                    (AI recommends minimum ${minPanels} for proper storytelling)
+                    ${currentScript.length < minPanels + 5 ? `
+                        <div style="margin-top:0.5rem;">
+                            <input type="number" id="new-panel-count" min="${minPanels}" value="${minPanels + 4}" style="width:80px; padding:0.3rem; border-radius:4px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.2); color:white; margin-right:0.5rem;">
+                            <button class="btn" onclick="increasePanels()" style="padding:0.4rem 1rem; margin:0; font-size:0.85rem;">Request More Panels</button>
+                        </div>
+                    ` : ''}
+                </div>
+                ${currentScript.map((p, idx) => `
+                    <div class="script-panel" data-panel-idx="${idx}">
+                        <div style="font-weight:bold; color:var(--secondary); margin-bottom:0.5rem;">${p.panel_id} (Panel ${idx + 1}/${currentScript.length})</div>
+                        <div style="margin-bottom:0.5rem;">
+                            <strong>Scene:</strong> 
+                            <div contenteditable="true" 
+                                 style="display:inline-block; min-width:200px; padding:0.25rem; background:rgba(0,0,0,0.2); border-radius:4px; border:1px solid transparent;"
+                                 onfocus="this.style.borderColor='var(--secondary)'"
+                                 onblur="this.style.borderColor='transparent'; updatePanelField(${idx}, 'description', this.textContent)"
+                                 >${p.description}</div>
+                        </div>
+                        <div style="font-style:italic;">
+                            "
+                            <span contenteditable="true" 
+                                  style="padding:0.25rem; background:rgba(0,0,0,0.2); border-radius:4px; border:1px solid transparent;"
+                                  onfocus="this.style.borderColor='var(--secondary)'"
+                                  onblur="this.style.borderColor='transparent'; updatePanelField(${idx}, 'dialogue', this.textContent)"
+                                  >${p.dialogue}</span>
+                            "
+                        </div>
+                        <div style="margin-top:0.5rem; font-size:0.85rem; opacity:0.7;">Characters: ${p.characters.join(', ')}</div>
+                    </div>
+                `).join('')}
+            `;
+        }
+
+        function updatePanelField(idx, field, value) {
+            currentScript[idx][field] = value;
+            console.log(`Updated panel ${idx} ${field}:`, value);
+        }
+
+        async function increasePanels() {
+            const newCount = parseInt(document.getElementById('new-panel-count').value);
+            if (newCount <= currentScript.length) {
+                return alert('Can only increase panel count!');
+            }
+
+            document.getElementById('script-loading').classList.remove('hidden');
+            const res = await apiCall(`/script/increase-panels/${projectId}`, 'POST', { panel_count: newCount });
+
+            if (res.error) {
+                alert(res.error);
+                document.getElementById('script-loading').classList.add('hidden');
+                return;
+            }
+
+            currentScript = res.panels;
+            document.getElementById('script-loading').classList.add('hidden');
+            displayScript();
+        }
+
+        async function approveScript() {
+            await apiCall(`/script/approve/${projectId}`, 'POST');
+            document.getElementById('phase-script').classList.add('approved');
+            document.getElementById('script-status').textContent = 'Approved';
+            document.getElementById('script-status').className = 'phase-status status-approved';
+            document.getElementById('script-actions').classList.add('hidden');
+            document.getElementById('phase-characters').classList.remove('locked');
+
+            // Auto-generate characters
+            generateCharacters();
+        }
+
+        async function editScriptByPrompt() {
+            const prompt = document.getElementById('script-edit-prompt').value;
+            if (!prompt) return alert('Please enter an editing instruction');
+
+            document.getElementById('script-loading').classList.remove('hidden');
+
+            // Save current edits first
+            await apiCall(`/script/update/${projectId}`, 'POST', { script: currentScript });
+
+            // Call AI to edit based on prompt
+            const res = await apiCall(`/script/edit/${projectId}`, 'POST', { prompt: prompt });
+
+            if (res.panels) {
+                currentScript = res.panels;
+                displayScript();
+                document.getElementById('script-edit-prompt').value = '';
+            }
+
+            document.getElementById('script-loading').classList.add('hidden');
+        }
+
+        // Step 4: Characters
+        async function generateCharacters() {
+            document.getElementById('char-loading').classList.remove('hidden');
+            const container = document.getElementById('char-output');
+            container.innerHTML = '';
+
+            // 1. Extract & Placeholders
+            const res = await apiCall(`/characters/extract/${projectId}`, 'POST');
+
+            document.getElementById('char-loading').classList.add('hidden');
+
+            if (res.error) {
+                container.innerHTML = `<div style="color:red; padding:1rem;">${res.error}</div>`;
+                return;
+            }
+
+            // Render placeholders
+            const charList = res.characters;
+            container.innerHTML = charList.map(c => `
+                <div class="char-card" id="char-${c.character_id}">
+                    <div style="position:relative; width:100%; aspect-ratio:1;">
+                         <img src="${c.image_url || placeholderUrl}" 
+                              alt="${c.name}" 
+                              style="width:100%; height:100%; object-fit:cover; transition: opacity 0.3s;"
+                              id="img-${c.character_id}"
+                              onerror="this.src='${placeholderUrl}';">
+                         <div id="loader-${c.character_id}" class="${c.image_url ? 'hidden' : ''}" style="position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); color:white; font-weight:bold; background:rgba(0,0,0,0.5); padding:5px; border-radius:4px;">⏳ Generating...</div>
+                    </div>
+                    <div class="char-info">
+                        <div class="char-name">${c.name}</div>
+                        <input type="text" 
+                               id="prompt-${c.character_id}" 
+                               placeholder="e.g., 'Make more heroic' or 'Change outfit to red'"
+                               style="width:100%; padding:0.5rem; margin:0.5rem 0; border-radius:8px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.2); color:white; font-family:'Outfit',sans-serif; font-size:0.85rem;">
+                        <button class="btn btn-regen" onclick="regenerateChar('${c.character_id}')">🔄 Regenerate</button>
+                    </div>
+                </div>
+            `).join('');
+
+            document.getElementById('char-actions').classList.remove('hidden');
+
+            // 2. Sequential Generation
+            for (let c of charList) {
+                if (!c.image_url) {
+                    await generateSingleChar(c.character_id);
+                }
+            }
+        }
+
+        async function pollCharacter(charId) {
+            return new Promise((resolve) => {
+                const interval = setInterval(async () => {
+                    try {
+                        const res = await apiCall(`/characters/status/${projectId}/${charId}`, 'GET');
+                        if (res.status === 'complete') {
+                            clearInterval(interval);
+                            resolve(res);
+                        } else if (res.status === 'error') {
+                            clearInterval(interval);
+                            resolve(res);
+                        }
+                    } catch (e) {
+                        console.error(e);
+                    }
+                }, 3000);
+            });
+        }
+
+        async function generateSingleChar(charId) {
+            const loader = document.getElementById(`loader-${charId}`);
+            if (loader) loader.classList.remove('hidden');
+
+            try {
+                // Returns { status: 'generating' } immediately
+                await apiCall(`/characters/generate-single/${projectId}`, 'POST', { character_id: charId });
+
+                // Poll until complete
+                const res = await pollCharacter(charId);
+
+                if (res.character && res.character.image_url) {
+                    const img = document.getElementById(`img-${charId}`);
+                    if (img) img.src = res.character.image_url;
+                } else if (res.status === 'error') {
+                    console.error(`Failed to generate ${charId}: ${res.error}`);
+                    // Optional: show error on card
+                }
+            } catch (e) { console.error(e); }
+
+            if (loader) loader.classList.add('hidden');
+        }
+
+        async function regenerateChar(charId) {
+            const card = document.getElementById(`char-${charId}`);
+            const promptInput = document.getElementById(`prompt-${charId}`);
+            const customPrompt = promptInput ? promptInput.value : '';
+
+            card.style.opacity = '0.5';
+
+            // Add loading indicator on card if not present, or valid enough
+            const loader = document.getElementById(`loader-${charId}`);
+            if (loader) loader.classList.remove('hidden');
+
+            try {
+                await apiCall(`/characters/regenerate/${projectId}/${charId}`, 'POST', {
+                    prompt: customPrompt
+                });
+
+                const res = await pollCharacter(charId);
+
+                if (res.character) {
+                    card.querySelector('img').src = res.character.image_url;
+                    if (promptInput) promptInput.value = ''; // Clear prompt after use
+                } else {
+                    alert("Regeneration failed: " + res.error);
+                }
+            } catch (e) { console.error(e); }
+
+            card.style.opacity = '1';
+            if (loader) loader.classList.add('hidden');
+        }
+
+        async function approveCharacters() {
+            await apiCall(`/characters/approve/${projectId}`, 'POST');
+            document.getElementById('phase-characters').classList.add('approved');
+            document.getElementById('char-status').textContent = 'Approved';
+            document.getElementById('char-status').className = 'phase-status status-approved';
+
+            // Disable all regen buttons
+            document.querySelectorAll('.btn-regen').forEach(btn => btn.disabled = true);
+            document.getElementById('char-actions').classList.add('hidden');
+            document.getElementById('phase-cover').classList.remove('locked');
+
+            // Auto-generate cover
+            generateCover();
+        }
+
+        // --- Cover Generation Functions ---
+        async function generateCover() {
+            document.getElementById('cover-loading').classList.remove('hidden');
+            document.getElementById('cover-status').textContent = 'Generating...';
+            // Start async generation
+            await apiCall(`/cover/generate/${projectId}`, 'POST');
+            // Poll
+            pollForCover();
+        }
+
+        async function regenerateCover() {
+            const promptInput = document.getElementById('cover-prompt-input');
+            const customPrompt = promptInput ? promptInput.value : '';
+
+            document.getElementById('cover-loader-overlay').classList.remove('hidden');
+            const btnRegen = document.getElementById('btn-regen-cover');
+            btnRegen.disabled = true;
+            btnRegen.textContent = "⏳";
+
+            document.getElementById('btn-approve-cover').disabled = true;
+            document.getElementById('btn-approve-cover').style.opacity = '0.5';
+
+            await apiCall(`/cover/generate/${projectId}`, 'POST', { prompt: customPrompt });
+            pollForCover();
+        }
+
+        async function pollForCover() {
+            // Poll every 3s
+            const interval = setInterval(async () => {
+                try {
+                    const res = await apiCall(`/cover/status/${projectId}`, 'GET');
+
+                    if (res.status === 'complete') {
+                        clearInterval(interval);
+                        document.getElementById('cover-loading').classList.add('hidden');
+                        document.getElementById('cover-container').classList.remove('hidden');
+                        document.getElementById('cover-loader-overlay').classList.add('hidden');
+                        document.getElementById('cover-status').textContent = 'Draft Ready';
+
+                        const img = document.getElementById('cover-image');
+                        img.src = res.image_url;
+                        img.style.display = 'block';
+
+                        const btnRegen = document.getElementById('btn-regen-cover');
+                        btnRegen.disabled = false;
+                        btnRegen.textContent = "🔄 Regenerate";
+
+                        const btnApprove = document.getElementById('btn-approve-cover');
+                        btnApprove.disabled = false;
+                        btnApprove.style.opacity = '1';
+                        btnApprove.style.cursor = 'pointer';
+
+                        if (document.getElementById('cover-prompt-input')) {
+                            document.getElementById('cover-prompt-input').value = '';
+                        }
+
+                    } else if (res.status === 'error') {
+                        clearInterval(interval);
+                        alert("Error generating cover: " + (res.error || 'Unknown error'));
+                        document.getElementById('cover-loading').classList.add('hidden');
+                        document.getElementById('cover-loader-overlay').classList.add('hidden');
+                        document.getElementById('cover-status').textContent = 'Error';
+                        document.getElementById('btn-regen-cover').disabled = false;
+                        document.getElementById('btn-regen-cover').textContent = "🔄 Retry";
+                    }
+                } catch (e) {
+                    console.error("Polling error", e);
+                }
+            }, 3000);
+        }
+
+        async function approveCover() {
+            await apiCall(`/cover/approve/${projectId}`, 'POST');
+            document.getElementById('phase-cover').classList.add('approved');
+            document.getElementById('cover-status').textContent = 'Approved';
+            document.getElementById('cover-status').className = 'phase-status status-approved';
+
+            document.getElementById('cover-controls').classList.add('hidden');
+            document.getElementById('phase-panels').classList.remove('locked');
+
+            // Proceed to panels
+            generatePanels();
+        }
+
+        // Step 5: Panels
+
+        let currentPageNum = 1;
+        let panelsPerPage = 3; // 3-4 panels per page for better pacing
+        let totalPages = 1;
+        let allGeneratedPanels = [];
+
+        async function generatePanels() {
+            // Get total panel count from script
+            const totalPanels = currentScript.length;
+            totalPages = Math.ceil(totalPanels / panelsPerPage);
+
+            document.getElementById('panel-page-info').classList.remove('hidden');
+
+            // Start with page 1
+            await generatePage(1);
+        }
+
+        async function generatePage(pageNum) {
+            currentPageNum = pageNum;
+            const startIdx = (pageNum - 1) * panelsPerPage;
+            const endIdx = Math.min(startIdx + panelsPerPage, currentScript.length);
+
+            document.getElementById('current-page-num').textContent = pageNum;
+            document.getElementById('page-panel-range').textContent = `${startIdx + 1}-${endIdx} of ${currentScript.length}`;
+            document.getElementById('panel-loading-text').textContent = `Initializing page ${pageNum}...`;
+            document.getElementById('panel-loading').classList.remove('hidden');
+
+            // Generate placeholders
+            const pagePanels = currentScript.slice(startIdx, endIdx);
+            const panelIds = pagePanels.map(p => p.panel_id).join(',');
+
+            // 1. Create Placeholders
+            const res = await apiCall(`/panels/create-placeholders/${projectId}`, 'POST', {
+                panel_ids: panelIds
+            });
+
+            document.getElementById('panel-loading').classList.add('hidden');
+            const container = document.getElementById('panel-output');
+
+            if (res.panels) {
+                allGeneratedPanels.push(...res.panels);
+
+                // Display panels with edit prompts AND dialogue boxes
+                const newContent = res.panels.map((p, idx) => {
+                    const scriptPanel = currentScript.find(sp => sp.panel_id === p.panel_id);
+                    const dialogue = scriptPanel?.dialogue || '';
+
+                    return `
+                        <div class="char-card" id="panel-card-${p.panel_id}">
+                            <div class="panel-container">
+                                <img src="${p.image_url || placeholderUrl}" 
+                                     alt="${p.panel_id}" id="img-panel-${p.panel_id}"
+                                     onerror="this.src='${placeholderUrl}';">
+                                <div id="loader-panel-${p.panel_id}" class="${p.image_url ? 'hidden' : ''}" style="position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); color:white; font-weight:bold; background:rgba(0,0,0,0.5); padding:10px; border-radius:8px;">⏳ Generating...</div>
+
+                                ${dialogue ? `
+                                    <div class="dialogue-box" 
+                                         id="dialogue-${p.panel_id}"
+                                         style="top: 10%; left: 10%;">
+                                        ${dialogue}
+                                    </div>
+                                ` : ''}
+                            </div>
+                            <div class="char-info">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <div class="char-name">${p.panel_id}</div>
+                                    <button class="btn btn-approve" 
+                                            style="padding:0.2rem 0.6rem; font-size:0.8rem; border-radius:12px; ${!p.image_url ? 'opacity:0.5; cursor:not-allowed;' : ''}" 
+                                            onclick="togglePanelApproval('${p.panel_id}')" 
+                                            id="btn-approve-${p.panel_id}"
+                                            ${!p.image_url ? 'disabled' : ''}>
+                                        ✅ Approve
+                                    </button>
+                                </div>
+                                <div style="font-size:0.85rem; margin:0.5rem 0; opacity:0.8;">
+                                    <strong>Scene:</strong> ${scriptPanel?.description || ''}
+                                </div>
+                                <input type="text" 
+                                       id="prompt-${p.panel_id}" 
+                                       placeholder="e.g., 'Add more dramatic lighting'"
+                                       style="width:100%; padding:0.5rem; margin:0.5rem 0; border-radius:8px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.2); color:white; font-family:'Outfit',sans-serif; font-size:0.85rem;">
+                                <button class="btn btn-regen" id="btn-regen-${p.panel_id}" onclick="regeneratePanel('${p.panel_id}')">🔄 Regenerate</button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                container.insertAdjacentHTML('beforeend', newContent);
+
+                // Initialize drag functionality (re-run for new elements)
+                initializeDragAndDrop();
+
+                document.getElementById('panel-actions').classList.remove('hidden');
+
+                // Show appropriate button
+                if (pageNum >= totalPages) {
+                    document.getElementById('btn-next-page').classList.add('hidden');
+                    document.getElementById('btn-finalize').classList.remove('hidden');
+                } else {
+                    const btnNext = document.getElementById('btn-next-page');
+                    btnNext.classList.remove('hidden');
+                    btnNext.textContent = "Generate Next Page ⬇️";
+                    btnNext.disabled = false;
+                    document.getElementById('btn-finalize').classList.add('hidden');
+                }
+
+                // 2. Sequential Generation
+                for (let p of res.panels) {
+                    if (!p.image_url) {
+                        await generateSinglePanel(p.panel_id);
+                    }
+                }
+
+                // After all panels are generated, check approval state
+                updateNextPageButtonState();
+            }
+        }
+
+        async function pollForPanelCompletion(panelId) {
+            const maxAttempts = 40; // 2 minutes (3s interval)
+            let attempts = 0;
+
+            while (attempts < maxAttempts) {
+                await new Promise(r => setTimeout(r, 3000)); // Wait 3s
+
+                try {
+                    const res = await apiCall(`/panels/status/${projectId}/${panelId}`, 'GET');
+                    if (res.status === 'complete' || (res.panel && res.panel.image_url)) {
+                        return res;
+                    }
+                    if (res.status === 'error') {
+                        throw new Error(res.error || "Generation failed");
+                    }
+                } catch (e) {
+                    console.warn("Polling error:", e);
+                }
+                attempts++;
+            }
+            throw new Error("Timeout waiting for panel generation");
+        }
+
+        async function generateSinglePanel(panelId) {
+            const startTime = Date.now();
+            console.log(`🎨 Starting generation for panel ${panelId}...`);
+
+            const loader = document.getElementById(`loader-panel-${panelId}`);
+            if (loader) {
+                loader.classList.remove('hidden');
+                loader.textContent = '⏳ Generating... (Async)';
+            }
+
+            try {
+                // Start generation (returns immediately)
+                const startRes = await apiCall(`/panels/regenerate/${projectId}/${panelId}`, 'POST', { prompt: "" });
+
+                // Poll for completion
+                const res = await pollForPanelCompletion(panelId);
+
+                const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+                console.log(`✅ Panel ${panelId} generated in ${duration}s`);
+
+                if (res.panel && res.panel.image_url) {
+                    const img = document.getElementById(`img-panel-${panelId}`);
+                    if (img) {
+                        img.src = res.panel.image_url;
+                        console.log(`🖼️ Image updated for panel ${panelId}: ${res.panel.image_url}`);
+                    }
+
+                    // Update global state in allGeneratedPanels
+                    const idx = allGeneratedPanels.findIndex(p => p.panel_id === panelId);
+                    if (idx >= 0) allGeneratedPanels[idx] = res.panel;
+
+                    // Reset buttons if needed
+                    const btnApprove = document.getElementById(`btn-approve-${panelId}`);
+                    if (btnApprove) {
+                        // Enable it first (was disabled on load)
+                        btnApprove.disabled = false;
+                        btnApprove.style.opacity = '1';
+                        btnApprove.style.cursor = 'pointer';
+
+                        // If it was previously locked (re-generation case), unlock it
+                        if (btnApprove.classList.contains('approved-locked')) {
+                            togglePanelApproval(panelId);
+                        }
+                    }
+                } else {
+                    console.warn(`⚠️ No image URL in response for panel ${panelId}`, res);
+                }
+            } catch (error) {
+                console.error(`❌ Error generating panel ${panelId}:`, error);
+                alert(`Error generating panel: ${error.message}`);
+            }
+
+            if (loader) loader.classList.add('hidden');
+        }
+
+        async function regeneratePanel(panelId) {
+            const card = document.getElementById(`panel-card-${panelId}`);
+            const promptInput = document.getElementById(`prompt-${panelId}`);
+            const customPrompt = promptInput ? promptInput.value : '';
+
+            card.style.opacity = '0.5';
+
+            // Disable regen button
+            const btnRegen = document.getElementById(`btn-regen-${panelId}`);
+            if (btnRegen) {
+                btnRegen.disabled = true;
+                btnRegen.textContent = "⏳";
+            }
+
+            try {
+                await apiCall(`/panels/regenerate/${projectId}/${panelId}`, 'POST', {
+                    prompt: customPrompt
+                });
+
+                const res = await pollForPanelCompletion(panelId);
+
+                if (res.panel) {
+                    card.querySelector('img').src = res.panel.image_url;
+                    if (promptInput) promptInput.value = '';
+
+                    // Update in allGeneratedPanels
+                    const idx = allGeneratedPanels.findIndex(p => p.panel_id === panelId);
+                    if (idx >= 0) allGeneratedPanels[idx] = res.panel;
+
+                    // Unlock approval if needed (new image needs re-approval)
+                    const btnApprove = document.getElementById(`btn-approve-${panelId}`);
+                    if (btnApprove && btnApprove.classList.contains('approved-locked')) {
+                        togglePanelApproval(panelId); // Toggle off
+                    }
+                }
+            } catch (e) {
+                alert(`Regeneration failed: ${e.message}`);
+            }
+
+            card.style.opacity = '1';
+
+            if (btnRegen) {
+                btnRegen.disabled = false;
+                btnRegen.textContent = "🔄 Regenerate";
+            }
+        }
+
+        function togglePanelApproval(panelId) {
+            const btnApprove = document.getElementById(`btn-approve-${panelId}`);
+            const btnRegen = document.getElementById(`btn-regen-${panelId}`);
+            const promptInput = document.getElementById(`prompt-${panelId}`);
+
+            // Toggle state
+            const isApproved = btnApprove.classList.contains('approved-locked');
+
+            if (!isApproved) {
+                // Lock it
+                btnApprove.classList.add('approved-locked');
+                btnApprove.textContent = "🔒 Locked";
+                btnApprove.style.background = "#6c757d"; // Grey out
+
+                btnRegen.disabled = true;
+                btnRegen.style.opacity = 0.5;
+                btnRegen.style.cursor = "not-allowed";
+
+                promptInput.disabled = true;
+                promptInput.style.opacity = 0.5;
+            } else {
+                // Unlock it
+                btnApprove.classList.remove('approved-locked');
+                btnApprove.textContent = "✅ Approve";
+                btnApprove.style.background = ""; // Reset gradient
+
+                btnRegen.disabled = false;
+                btnRegen.style.opacity = 1;
+                btnRegen.style.cursor = "pointer";
+
+                promptInput.disabled = false;
+                promptInput.style.opacity = 1;
+            }
+
+            // Check if all current page panels are approved and update Next Page button
+            updateNextPageButtonState();
+        }
+
+        function updateNextPageButtonState() {
+            const btnNext = document.getElementById('btn-next-page');
+            if (!btnNext || btnNext.classList.contains('hidden')) return;
+
+            // Get all panel cards currently visible
+            const allPanelCards = document.querySelectorAll('[id^="panel-card-"]');
+            let allApproved = true;
+
+            for (let card of allPanelCards) {
+                const panelId = card.id.replace('panel-card-', '');
+                const btnApprove = document.getElementById(`btn-approve-${panelId}`);
+                if (btnApprove && !btnApprove.classList.contains('approved-locked')) {
+                    allApproved = false;
+                    break;
+                }
+            }
+
+            // Enable/disable button based on approval state
+            if (allApproved && allPanelCards.length > 0) {
+                btnNext.disabled = false;
+                btnNext.style.opacity = '1';
+                btnNext.style.cursor = 'pointer';
+                btnNext.title = 'All panels approved - ready to continue';
+            } else {
+                btnNext.disabled = true;
+                btnNext.style.opacity = '0.5';
+                btnNext.style.cursor = 'not-allowed';
+                btnNext.title = 'Please approve all panels before generating the next page';
+            }
+        }
+
+        async function approvePageAndContinue() {
+            const btn = document.getElementById('btn-next-page');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = "Generating...";
+            }
+            if (currentPageNum < totalPages) {
+                await generatePage(currentPageNum + 1);
+            }
+        }
+
+        async function finalizePanels() {
+            document.getElementById('phase-pdf').classList.remove('locked');
+            document.getElementById('panel-actions').classList.add('hidden');
+            generatePDF();
+        }
+
+        async function generatePDF() {
+            const container = document.getElementById('pdf-output');
+            container.innerHTML = '<div class="loading"></div> Generating PDF (this may take 10-20s)...';
+
+            // Gather current panel positions/dialogue data to ensure PDF matches UI layout if possible
+            // For now, backend generates basic layout. Future: send layout data.
+
+            const res = await apiCall(`/pdf/generate/${projectId}`, 'POST');
+
+            if (res.error) {
+                container.innerHTML = `<div style="color:red;">Error: ${res.error}</div>`;
+                document.getElementById('panel-actions').classList.remove('hidden'); // Show buttons again on error
+                return;
+            }
+
+            container.innerHTML = `
+                <div style="text-align:center; padding:2rem;">
+                    <h2 style="color:var(--secondary); margin-bottom:1rem;">🎉 Comic Book Ready!</h2>
+                    <a href="${res.pdf_url}" target="_blank" class="btn btn-approve" style="text-decoration:none; display:inline-block; padding:1rem 2rem; font-size:1.2rem;">
+                        ⬇️ Download PDF
+                    </a>
+                    <div style="margin-top:1rem; opacity:0.7; font-size:0.9rem;">
+                        (Right click > Save Link As...)
+                    </div>
+                </div>
+            `;
+        }
+
+        // Drag and Drop for Dialogue Boxes
+        let draggedElement = null;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        function initializeDragAndDrop() {
+            const dialogueBoxes = document.querySelectorAll('.dialogue-box');
+            dialogueBoxes.forEach(box => {
+                box.addEventListener('mousedown', startDrag);
+            });
+        }
+
+        function startDrag(e) {
+            draggedElement = e.target;
+            const rect = draggedElement.getBoundingClientRect();
+            const parentRect = draggedElement.parentElement.getBoundingClientRect();
+
+            offsetX = e.clientX - rect.left;
+            offsetY = e.clientY - rect.top;
+
+            draggedElement.classList.add('dragging');
+
+            document.addEventListener('mousemove', drag);
+            document.addEventListener('mouseup', stopDrag);
+        }
+
+        function drag(e) {
+            if (!draggedElement) return;
+
+            const parentRect = draggedElement.parentElement.getBoundingClientRect();
+
+            let newX = e.clientX - parentRect.left - offsetX;
+            let newY = e.clientY - parentRect.top - offsetY;
+
+            // Keep within bounds
+            newX = Math.max(0, Math.min(newX, parentRect.width - draggedElement.offsetWidth));
+            newY = Math.max(0, Math.min(newY, parentRect.height - draggedElement.offsetHeight));
+
+            draggedElement.style.left = newX + 'px';
+            draggedElement.style.top = newY + 'px';
+        }
+
+        function stopDrag() {
+            if (draggedElement) {
+                draggedElement.classList.remove('dragging');
+                draggedElement = null;
+            }
+            document.removeEventListener('mousemove', drag);
+            document.removeEventListener('mouseup', stopDrag);
+        }
+
+        function handleDragStart(e) {
+            // Prevent default drag image
+            e.dataTransfer.effectAllowed = 'move';
+        }
+
+        function handleDragEnd(e) {
+            e.target.classList.remove('dragging');
+        }
+
+        async function stitchPDF() {
+            const res = await apiCall(`/pages/stitch/${projectId}`, 'POST');
+
+            document.getElementById('pdf-output').innerHTML = `
+                <div style="text-align:center;">
+                    <h2 style="color:var(--success); margin-bottom:1rem;">✅ Your Comic is Ready!</h2>
+                    <a href="${res.pdf_url}" target="_blank" class="btn" style="text-decoration:none;">📥 Download PDF</a>
+                    <iframe src="${res.pdf_url}" style="width:100%; height:600px; border:none; border-radius:12px; margin-top:1rem;"></iframe>
+                </div>
+            `;
+        }
+    </script>
+</body>
+
+</html>

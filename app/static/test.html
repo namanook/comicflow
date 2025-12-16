@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Stream Test</title>
+    <style>
+        body {
+            font-family: monospace;
+            padding: 20px;
+            background: #1a1a1d;
+            color: #eee;
+        }
+
+        #output {
+            background: #000;
+            padding: 10px;
+            border-radius: 5px;
+            white-space: pre-wrap;
+        }
+
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Streaming Test</h1>
+    <button onclick="testStream()">Start Stream</button>
+    <div id="output"></div>
+
+    <script>
+        function testStream() {
+            const output = document.getElementById('output');
+            output.textContent = 'Connecting...\n';
+
+            const projectId = '6937ec856b634c0f6f4a0da6';
+            const eventSource = new EventSource(`http://localhost:5000/api/v1/stream/script/generate/${projectId}`);
+
+            eventSource.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                output.textContent += JSON.stringify(data, null, 2) + '\n\n';
+
+                if (data.type === 'complete' || data.type === 'error') {
+                    eventSource.close();
+                    output.textContent += '\n[Stream closed]';
+                }
+            };
+
+            eventSource.onerror = (err) => {
+                output.textContent += '\nError: ' + JSON.stringify(err);
+                eventSource.close();
+            };
+        }
+    </script>
+</body>
+
+</html>

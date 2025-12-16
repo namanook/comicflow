@@ -1,0 +1,40 @@
+# Core Framework
+flask==3.0.0
+flask-cors==4.0.0
+python-dotenv==1.0.0
+
+# Database & Storage
+pymongo==4.6.1
+boto3==1.34.34
+
+# Authentication
+PyJWT==2.10.1
+
+# Image Processing
+Pillow==11.3.0
+reportlab==4.0.7
+
+# HTTP Requests
+requests==2.31.0
+
+# Streaming & Real-time
+flask-sse==1.0.0
+redis==7.1.0
+
+# BytePlus AI SDK (for image/text generation)
+# Same setup as design-ai
+byteplus-python-sdk-v2
+httpx
+
+# BytePlus SDK Dependencies (Required)
+protobuf>=3.18.3
+pycryptodome>=3.9.9,<4.0.0
+pytz>=2020.5
+urllib3>=1.26.0,<2.0.0
+certifi>=2021.5.30
+six>=1.15.0
+requests_toolbelt>=0.9.1
+charset_normalizer
+pydantic>=1.9.0
+sniffio>=1.3.0
+tqdm>=4.0.0
