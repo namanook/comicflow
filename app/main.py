@@ -15,6 +15,18 @@ from app.config import Config
 app = Flask(__name__)
 CORS(app)
 
+# Add security headers to fix CSP issues
+@app.after_request
+def add_security_headers(response):
+    # Allow frontend JavaScript to work
+    response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:;"
+    # Enable CORS for all origins
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
+    return response
+
+
 if not Config.validate():
     raise SystemExit("Missing config – Antigravity asked you above to fix .env")
 
