@@ -160,7 +160,20 @@ def edit_panel(project_id, panel_id):
 
 @api_bp.route("/pdf/generate/<project_id>", methods=["POST"])
 def generate_pdf(project_id):
+    """Synchronous PDF generation (backward compatible, may timeout on large comics)"""
     result = page_ctrl.layout_and_stitch(project_id)
+    return jsonify(result)
+
+@api_bp.route("/pdf/generate-async/<project_id>", methods=["POST"])
+def generate_pdf_async(project_id):
+    """Async PDF generation - returns immediately, use /pdf/status to check progress"""
+    result = page_ctrl.generate_pdf_async(project_id)
+    return jsonify(result)
+
+@api_bp.route("/pdf/status/<project_id>", methods=["GET"])
+def get_pdf_status(project_id):
+    """Check PDF generation status"""
+    result = page_ctrl.get_pdf_status(project_id)
     return jsonify(result)
 
 @api_bp.route("/pages/stitch/<project_id>", methods=["POST"])
