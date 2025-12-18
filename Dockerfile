@@ -36,5 +36,8 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD python -c "import requests; requests.get('http://localhost:5000/health')" || exit 1
 
-# Run the application
-CMD ["python", "-c", "from app.main import app; app.run(host='0.0.0.0', port=5000, debug=False)"]
+# Run with Gunicorn (production-grade WSGI server)
+# --workers 2: Use 2 worker processes
+# --timeout 120: Allow 2 minutes for long requests
+# --bind 0.0.0.0:5000: Listen on all interfaces
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "120", "--access-logfile", "-", "--error-logfile", "-", "app.main:app"]

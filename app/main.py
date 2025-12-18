@@ -35,17 +35,85 @@ app.register_blueprint(stream_bp, url_prefix="/api/v1/stream")
 app.register_blueprint(panel_bp, url_prefix="/api/v1")
 app.register_blueprint(cover_bp, url_prefix="/api/v1")
 
+# API-only deployment - no frontend
 @app.route("/")
 def root():
-    return app.send_static_file('index.html')
-
-@app.route('/favicon.ico')
-def favicon():
-    return app.send_static_file('favicon.ico')
+    """API info endpoint for developers"""
+    return {
+        "service": "Comic Flow API",
+        "version": "1.0.0",
+        "status": "running",
+        "documentation": "/api/v1/docs",
+        "health_check": "/health",
+        "endpoints": {
+            "projects": "/api/v1/project",
+            "story": "/api/v1/stream/story/generate/{project_id}",
+            "script": "/api/v1/stream/script/generate/{project_id}",
+            "characters": "/api/v1/characters/*",
+            "panels": "/api/v1/panels/*",
+            "pdf": "/api/v1/pdf/*"
+        }
+    }, 200
 
 @app.route('/health')
 def health():
-    return {"status": "healthy", "service": "comic-generator"}, 200
+    """Health check endpoint for load balancers"""
+    return {"status": "healthy", "service": "comic-generator-api"}, 200
+
+@app.route('/api/v1/docs')
+def api_docs():
+    """API documentation endpoint"""
+    return {
+        "Comic Flow API Documentation": {
+            "base_url": "/api/v1",
+            "authentication": "None (add JWT in production)",
+            "endpoints": {
+                "POST /project": {
+                    "description": "Create new comic project",
+                    "body": {"user_id": "string", "concept": "string"}
+                },
+                "GET /project/{id}": {
+                    "description": "Get project by ID"
+                },
+                "GET /stream/story/generate/{id}": {
+                    "description": "Generate story (Server-Sent Events)"
+                },
+                "POST /story/approve/{id}": {
+                    "description": "Approve story and proceed to script"
+                },
+                "GET /stream/script/generate/{id}": {
+                    "description": "Generate script (Server-Sent Events)"
+                },
+                "POST /script/approve/{id}": {
+                    "description": "Approve script and proceed to characters"
+                },
+                "POST /characters/extract/{id}": {
+                    "description": "Extract character names from script"
+                },
+                "POST /characters/generate-single/{id}": {
+                    "description": "Generate single character (async)",
+                    "body": {"character_id": "string"}
+                },
+                "GET /characters/status/{project_id}/{character_id}": {
+                    "description": "Poll character generation status"
+                },
+                "POST /panels/regenerate": {
+                    "description": "Generate panel (async)",
+                    "body": {"project_id": "string", "panel_id": "string"}
+                },
+                "GET /panels/{panel_id}/status": {
+                    "description": "Poll panel generation status"
+                },
+                "POST /pdf/generate-async/{id}": {
+                    "description": "Generate PDF (async, recommended)"
+                },
+                "GET /pdf/status/{id}": {
+                    "description": "Poll PDF generation status"
+                }
+            }
+        }
+    }, 200
+
 
 
 if __name__ == "__main__":
