@@ -144,7 +144,7 @@ class CoverController:
             except Exception as e:
                 print(f"Warning: Could not overlay text on cover: {e}")
 
-            image_url, thumb_url = s3.upload_image_bytes(img_bytes, f"covers/{project_id}")
+            image_url, thumb_url = s3.upload_image_bytes(img_bytes, category="output", filename=f"cover_{project_id}")
 
             # Update DB
             cover = {

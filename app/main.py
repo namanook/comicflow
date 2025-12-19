@@ -35,8 +35,11 @@ app.register_blueprint(stream_bp, url_prefix="/api/v1/stream")
 app.register_blueprint(panel_bp, url_prefix="/api/v1")
 app.register_blueprint(cover_bp, url_prefix="/api/v1")
 
+from app.middleware.auth import require_auth
+
 # API-only deployment - no frontend
 @app.route("/")
+@require_auth
 def root():
     """API info endpoint for developers"""
     return {
@@ -56,12 +59,15 @@ def root():
     }, 200
 
 @app.route('/health')
+@require_auth
 def health():
     """Health check endpoint for load balancers"""
     return {"status": "healthy", "service": "comic-generator-api"}, 200
 
 @app.route('/api/v1/docs')
+@require_auth
 def api_docs():
+
     """API documentation endpoint"""
     return {
         "Comic Flow API Documentation": {

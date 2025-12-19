@@ -27,7 +27,7 @@ class PanelController:
             
             # Use updated service signature
             img_bytes = self.byteplus.generate_panel_image(panel_id, comprehensive_prompt)
-            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, f"panels/{project_id}")
+            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=panel_id)
             
             panel = ComicPanelImage(
                 panel_id=panel_id,
@@ -67,7 +67,7 @@ class PanelController:
             
             # Generate Image
             img_bytes = self.byteplus.generate_panel_image(panel_id, comprehensive_prompt)
-            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, f"panels/{project_id}")
+            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=panel_id)
             
             new_panel = ComicPanelImage(
                 panel_id=panel_id,
@@ -173,7 +173,7 @@ class PanelController:
             
             # Generate Image (Slow operation)
             img_bytes = byteplus.generate_panel_image(panel_id, final_prompt)
-            image_url, thumb_url = s3.upload_image_bytes(img_bytes, f"panels/{project_id}")
+            image_url, thumb_url = s3.upload_image_bytes(img_bytes, category="output", filename=panel_id)
             
             # Update DB - Read fresh copy to minimize race conditions
             # (In a real high-concurrency app, use MongoDB array filters "panels.$.image_url")

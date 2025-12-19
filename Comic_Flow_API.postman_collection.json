@@ -1,0 +1,188 @@
+{
+  "info": {
+    "name": "Comic Flow API - Production",
+    "description": "Test suite for Comic Flow API at comicflow.xelta.ai",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/health",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["health"]
+        }
+      }
+    },
+    {
+      "name": "2. API Info",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": [""]
+        }
+      }
+    },
+    {
+      "name": "3. API Documentation",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/docs",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "docs"]
+        }
+      }
+    },
+    {
+      "name": "4. Create Project",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 201\", function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "",
+              "var jsonData = pm.response.json();",
+              "pm.environment.set(\"project_id\", jsonData.project_id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_id\": \"test_user_postman\",\n  \"concept\": \"A superhero mouse saves the city from evil cats\"\n}"
+        },
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/project",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "project"]
+        }
+      }
+    },
+    {
+      "name": "5. Get Project",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/project/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "project", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "6. Approve Story",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/story/approve/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "story", "approve", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "7. Approve Script",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/script/approve/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "script", "approve", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "8. Extract Characters",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/characters/extract/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "characters", "extract", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "9. Generate Character",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"character_id\": \"SuperMouse\"\n}"
+        },
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/characters/generate-single/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "characters", "generate-single", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "10. Check Character Status",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/characters/status/{{project_id}}/SuperMouse",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "characters", "status", "{{project_id}}", "SuperMouse"]
+        }
+      }
+    },
+    {
+      "name": "11. Generate PDF (Async)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/pdf/generate-async/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "pdf", "generate-async", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "12. Check PDF Status",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "https://comicflow.xelta.ai/api/v1/pdf/status/{{project_id}}",
+          "protocol": "https",
+          "host": ["comicflow", "xelta", "ai"],
+          "path": ["api", "v1", "pdf", "status", "{{project_id}}"]
+        }
+      }
+    }
+  ]
+}

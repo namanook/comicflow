@@ -1,4 +1,5 @@
-from flask import Blueprint, request, jsonify
+from app.middleware.auth import require_auth
+from flask import Blueprint, request, jsonify, g
 from app.controllers.script_controller import ScriptController
 from app.controllers.character_controller import CharacterController
 from app.controllers.panel_controller import PanelController
@@ -14,6 +15,7 @@ page_ctrl = PageController()
 mongo = MongoService()
 
 @api_bp.route("/chat/<project_id>", methods=["GET"])
+@require_auth
 def get_chat(project_id):
     messages = mongo.get_chat(project_id)
     for m in messages:
@@ -22,16 +24,19 @@ def get_chat(project_id):
     return jsonify(messages)
 
 @api_bp.route("/project", methods=["POST"])
+@require_auth
 def create_project():
     data = request.get_json()
-    user_id = data.get("user_id")
-    concept = data.get("concept")  # Changed from 'story' to 'concept'
-    if not user_id or not concept:
-        return jsonify({"error": "user_id and concept required"}), 400
+    user_id = g.user_id # Automatically extracted from Auth token
+    concept = data.get("concept")
+    if not concept:
+        return jsonify({"error": "concept required"}), 400
     result = script_ctrl.create_project_with_story(user_id, concept)
     return jsonify(result), 201
 
+
 @api_bp.route("/project/<project_id>", methods=["GET"])
+@require_auth
 def get_project(project_id):
     """Get project by ID - allows frontend to resume after refresh"""
     project = mongo.get_project(project_id)
@@ -46,6 +51,7 @@ def get_project(project_id):
 
 # Story endpoints
 @api_bp.route("/story/generate/<project_id>", methods=["POST"])
+@require_auth
 def generate_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -53,6 +59,7 @@ def generate_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/story/update/<project_id>", methods=["POST"])
+@require_auth
 def update_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -62,6 +69,7 @@ def update_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/story/approve/<project_id>", methods=["POST"])
+@require_auth
 def approve_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -69,6 +77,7 @@ def approve_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/story/edit/<project_id>", methods=["POST"])
+@require_auth
 def edit_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -79,16 +88,19 @@ def edit_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/generate/<project_id>", methods=["POST"])
+@require_auth
 def generate_script(project_id):
     result = script_ctrl.generate_script(project_id)
     return jsonify(result)
 
 @api_bp.route("/script/approve/<project_id>", methods=["POST"])
+@require_auth
 def approve_script(project_id):
     result = script_ctrl.approve_script(project_id)
     return jsonify(result)
 
 @api_bp.route("/script/update/<project_id>", methods=["POST"])
+@require_auth
 def update_script(project_id):
     data = request.get_json()
     script = data.get("script", [])
@@ -96,6 +108,7 @@ def update_script(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/edit/<project_id>", methods=["POST"])
+@require_auth
 def edit_script(project_id):
     data = request.get_json()
     prompt = data.get("prompt", "")
@@ -103,6 +116,7 @@ def edit_script(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/increase-panels/<project_id>", methods=["POST"])
+@require_auth
 def increase_panels(project_id):
     from app.controllers.panel_count_controller import PanelCountController
     panel_count_ctrl = PanelCountController()
@@ -112,16 +126,19 @@ def increase_panels(project_id):
     return jsonify(result)
 
 @api_bp.route("/characters/generate/<project_id>", methods=["POST"])
+@require_auth
 def generate_characters(project_id):
     result = char_ctrl.generate_characters_from_script(project_id)
     return jsonify(result)
 
 @api_bp.route("/characters/extract/<project_id>", methods=["POST"])
+@require_auth
 def extract_characters(project_id):
     result = char_ctrl.extract_and_create_placeholders(project_id)
     return jsonify(result)
 
 @api_bp.route("/characters/generate-single/<project_id>", methods=["POST"])
+@require_auth
 def generate_single_character(project_id):
     data = request.get_json(silent=True) or {}
     char_id = data.get("character_id")
@@ -130,6 +147,7 @@ def generate_single_character(project_id):
     return jsonify(result)
 
 @api_bp.route("/characters/regenerate/<project_id>/<character_id>", methods=["POST"])
+@require_auth
 def regenerate_character(project_id, character_id):
     data = request.get_json(silent=True) or {}
     custom_prompt = data.get("prompt")
@@ -137,21 +155,25 @@ def regenerate_character(project_id, character_id):
     return jsonify(result)
 
 @api_bp.route("/characters/status/<project_id>/<character_id>", methods=["GET"])
+@require_auth
 def get_character_status(project_id, character_id):
     result = char_ctrl.get_character_status(project_id, character_id)
     return jsonify(result)
 
 @api_bp.route("/characters/approve/<project_id>", methods=["POST"])
+@require_auth
 def approve_characters(project_id):
     result = char_ctrl.approve_characters(project_id)
     return jsonify(result)
 
 @api_bp.route("/panels/generate/<project_id>", methods=["POST"])
+@require_auth
 def generate_panels(project_id):
     result = panel_ctrl.generate_all_panels(project_id)
     return jsonify(result)
 
 @api_bp.route("/panels/edit/<project_id>/<panel_id>", methods=["POST"])
+@require_auth
 def edit_panel(project_id, panel_id):
     data = request.get_json()
     prompt = data.get("prompt", "")
@@ -159,24 +181,28 @@ def edit_panel(project_id, panel_id):
     return jsonify(result)
 
 @api_bp.route("/pdf/generate/<project_id>", methods=["POST"])
+@require_auth
 def generate_pdf(project_id):
     """Synchronous PDF generation (backward compatible, may timeout on large comics)"""
     result = page_ctrl.layout_and_stitch(project_id)
     return jsonify(result)
 
 @api_bp.route("/pdf/generate-async/<project_id>", methods=["POST"])
+@require_auth
 def generate_pdf_async(project_id):
     """Async PDF generation - returns immediately, use /pdf/status to check progress"""
     result = page_ctrl.generate_pdf_async(project_id)
     return jsonify(result)
 
 @api_bp.route("/pdf/status/<project_id>", methods=["GET"])
+@require_auth
 def get_pdf_status(project_id):
     """Check PDF generation status"""
     result = page_ctrl.get_pdf_status(project_id)
     return jsonify(result)
 
 @api_bp.route("/pages/stitch/<project_id>", methods=["POST"])
+@require_auth
 def stitch_pages(project_id):
     result = page_ctrl.layout_and_stitch(project_id)
     return jsonify(result)

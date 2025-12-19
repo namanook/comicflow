@@ -1,230 +1,77 @@
-# Comic Flow - AI Comic Book Generator
+# Comic Flow - AI Comic Book Generator (API) 🚀
 
-AI-powered comic book generation platform using BytePlus AI for story, script, characters, and panel generation.
+**Production API**: `https://comicflow.xelta.ai`
 
-## Features
+AI-powered comic book generation backend using BytePlus AI for story, script, characters, and panel generation. Designed for seamless integration with Flutter, React, and other frontend platforms.
 
-- ✅ **Story Generation** - AI generates comic stories from concepts
-- ✅ **Script Generation** - Converts stories into panel-by-panel scripts
-- ✅ **Character Generation** - Creates consistent character images
-- ✅ **Panel Generation** - Generates comic book panels with AI
-- ✅ **PDF Export** - Stitches panels into comic book pages
-- ✅ **Async Processing** - Background generation avoids timeouts
-- ✅ **Cloud Storage** - R2/S3 for image and PDF storage
-- ✅ **MongoDB** - Persistent project data
+## 🌟 Key Features
 
-## Tech Stack
+- ✅ **Story Generation** - AI generates comic stories from concepts (Streaming SSE)
+- ✅ **Script Generation** - Converts stories into panel-by-panel scripts (Streaming SSE)
+- ✅ **Character Generation** - Creates consistent character images (Async Background Tasks)
+- ✅ **Panel Generation** - Generates comic book panels with AI (Async Background Tasks)
+- ✅ **PDF Export** - Stitches panels into comic book pages (Async Background Tasks)
+- ✅ **Stateless / Project-Based** - Resume any project via `project_id`
+- ✅ **Timeout-Proof** - All heavy tasks are asynchronous to avoid 30s API Gateway limits
 
-### Backend
-- **Flask** - Web framework
-- **BytePlus AI** - LLM (text) and Seedream (images)
-- **MongoDB** - Database
-- **Cloudflare R2** - Object storage
-- **Docker** - Containerization
+---
 
-### Key Dependencies
-- `byteplus-python-sdk-v2` - BytePlus Ark SDK
-- `pymongo` - MongoDB driver
-- `boto3` - S3/R2 client
-- `Pillow` - Image processing
-- `reportlab` - PDF generation
+## 📚 Documentation
 
-## Setup
+Detailed guides for developers:
+
+1.  **[API Reference & Integration Guide](api_v1_docs.json)**: Full list of endpoints, requests, and responses.
+2.  **[Flutter Integration Guide](docs/FLUTTER_INTEGRATION_GUIDE.md)**: Dart models, services, and polling patterns.
+3.  **[Deployment Guide](DEPLOYMENT.md)**: How to deploy the backend to AWS, GCP, or Railway.
+
+---
+
+## 🛠️ API Quick Stats
+
+| Endpoint Group | Method | Pattern | Response Time |
+| :--- | :--- | :--- | :--- |
+| **Projects** | POST/GET | Direct | < 1s |
+| **Story/Script** | GET | SSE (Stream) | Instant start |
+| **Characters** | POST | Async Task | < 1s (Returns status) |
+| **Panels** | POST | Async Task | < 1s (Returns status) |
+| **PDF** | POST | Async Task | < 1s (Returns status) |
+
+---
+
+## 🚀 Quick Local Setup
 
 ### 1. Install Dependencies
-
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Environment Variables
-
-Create `.env` file:
-
+### 2. Environment Variables (`.env`)
 ```bash
-# MongoDB
-MONGO_URI=your_mongodb_connection_string
-MONGO_DB=comic_gen
-
-# Cloudflare R2 Storage
+MONGO_URI=your_mongodb_uri
 R2_ENDPOINT=https://xxx.r2.cloudflarestorage.com
-R2_ACCESS_KEY=your_access_key
-R2_SECRET_KEY=your_secret_key
-R2_BUCKET=your_bucket
-R2_PUBLIC_URL=https://pub-xxx.r2.dev
-
-# BytePlus AI
 BYTEPLUS_API_KEY=your_api_key
-BYTEPLUS_MODEL_SCRIPT=your_text_model_endpoint
-BYTEPLUS_MODEL_IMAGE=your_image_model_endpoint
-
-# Debug
-DEBUG=True
+# See DEPLOYMENT.md for full list
 ```
 
-### 3. Run Locally
-
+### 3. Run with Gunicorn (Production)
 ```bash
-python -m flask run
+gunicorn --bind 0.0.0.0:5000 --workers 2 --timeout 120 app.main:app
 ```
 
-Or with the main file:
-```bash
-python app/main.py
-```
+---
 
-## Docker Deployment
+## ☁️ Cloud Storage & Database
 
-### Build Image
+- **MongoDB**: Stores project descriptions, chat history, and image metadata.
+- **Cloudflare R2**: Used for high-speed image and PDF storage with public direct URLs.
+- **BytePlus Ark**: Powers the text LLM and Image generation models.
 
-```bash
-docker build -t comic-generator:latest .
-```
+---
 
-### Run Container
+## 🤝 Support & Contribution
 
-```bash
-docker run -d \
-  --name comic-gen-app \
-  -p 5000:5000 \
-  --env-file .env \
-  comic-generator:latest
-```
+**Matchbest Software AI/ML Team**
+- **Email**: matchbestsoftwareaiml@gmail.com
+- **Main Repo**: [github.com/matchbest-group/comic-flow](https://github.com/matchbest-group/comic-flow)
 
-### Check Status
-
-```bash
-# View logs
-docker logs comic-gen-app
-
-# Check health
-curl http://localhost:5000/health
-```
-
-## API Endpoints
-
-### Projects
-- `POST /api/v1/project` - Create new project
-- `GET /api/v1/project/{id}` - Get project (resume state)
-
-### Story
-- `GET /api/v1/stream/story/generate/{id}` - Generate story (streaming)
-- `POST /api/v1/story/approve/{id}` - Approve story
-
-### Script
-- `GET /api/v1/stream/script/generate/{id}` - Generate script (streaming)
-- `POST /api/v1/script/approve/{id}` - Approve script
-
-### Characters
-- `POST /api/v1/characters/extract/{id}` - Extract character names
-- `POST /api/v1/characters/generate-single/{id}` - Generate character (async)
-- `GET /api/v1/characters/status/{project_id}/{character_id}` - Poll status
-
-### Panels
-- `POST /api/v1/panels/regenerate` - Generate panel (async)
-- `GET /api/v1/panels/{panel_id}/status` - Poll status
-
-### PDF
-- `POST /api/v1/pdf/generate/{id}` - Generate final comic PDF
-
-## Architecture
-
-### Async Processing Pattern
-
-To avoid API gateway timeouts (30s limit):
-
-1. **Client** → POST `/api/v1/panels/regenerate` → **Server** responds immediately (200 OK)
-2. **Server** → Starts background thread for generation
-3. **Client** → Polls GET `/api/v1/panels/{id}/status` every 3 seconds
-4. **Server** → Returns `status: "complete"` with image URL when done
-
-This pattern is used for:
-- Character generation (10-15s)
-- Panel generation (10-30s)
-- Cover generation (10-20s)
-
-## Production Recommendations
-
-### 1. Use Gunicorn (Production WSGI Server)
-
-Update `Dockerfile` CMD:
-```dockerfile
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "120", "app.main:app"]
-```
-
-### 2. Set R2_PUBLIC_URL
-
-For faster image loading without pre-signed URLs
-
-### 3. Scale Considerations
-
-Current threading works for moderate traffic. For high scale:
-- **Option A**: Multiple containers + load balancer
-- **Option B**: Celery + Redis for distributed tasks
-- **Option C**: AWS Lambda for serverless
-
-## Development
-
-### Project Structure
-
-```
-comic_gen/
-├── app/
-│   ├── controllers/      # Business logic
-│   ├── services/         # External services (BytePlus, S3, MongoDB)
-│   ├── routes/           # API endpoints
-│   ├── models/           # Data models
-│   ├── static/           # Frontend files
-│   ├── config.py         # Configuration
-│   └── main.py           # Flask app
-├── Dockerfile
-├── requirements.txt
-└── .env (not in git!)
-```
-
-### Adding New Endpoints
-
-1. Create controller in `app/controllers/`
-2. Add route in `app/routes/api_router.py`
-3. Use threading for long-running tasks
-4. Return immediately, provide status endpoint
-
-## Troubleshooting
-
-### BytePlus SDK Not Found
-
-```bash
-pip install byteplus-python-sdk-v2>=3.0.0
-pip install byteplus-sdk>=1.0.51
-```
-
-### Docker Build Fails
-
-```bash
-# Clean cache
-docker builder prune -a -f
-
-# Rebuild
-docker build -t comic-generator:latest --no-cache .
-```
-
-### Environment Variables Not Loading
-
-```bash
-# Verify .env file exists
-cat .env
-
-# Stop and recreate container
-docker stop comic-gen-app
-docker rm comic-gen-app
-docker run -d --name comic-gen-app -p 5000:5000 --env-file .env comic-generator:latest
-```
-
-## License
-
-MIT
-
-## Contact
-
-Email: matchbestsoftwareaiml@gmail.com
-GitHub: https://github.com/namanmatchbest/comic_floww
+Developed with ❤️ by **Antigravity AI Team**.

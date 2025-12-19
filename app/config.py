@@ -5,6 +5,8 @@ from dataclasses import dataclass
 class Config:
     MONGO_URI: str = os.getenv("MONGO_URI")
     MONGO_DB: str = os.getenv("MONGO_DB", "comic_gen")
+    AUTH_MONGO_DB: str = os.getenv("AUTH_MONGO_DB", "xelta-dev")
+
     
     # Cloudflare R2 Storage
     R2_ENDPOINT: str = os.getenv("R2_ENDPOINT")
