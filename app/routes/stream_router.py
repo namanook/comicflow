@@ -1,11 +1,14 @@
-from flask import Blueprint, request, Response, stream_with_context
+from app.middleware.auth import require_auth
+from flask import Blueprint, request, Response, stream_with_context, g
 from app.services.mongo_service import MongoService
 import json
 
 stream_bp = Blueprint("stream", __name__)
 
 @stream_bp.route("/script/generate/<project_id>", methods=["GET"])
+@require_auth
 def stream_script_generation(project_id):
+
     """Server-Sent Events endpoint for real-time script generation"""
     def generate():
         try:
@@ -52,6 +55,7 @@ def stream_script_generation(project_id):
 
 
 @stream_bp.route("/characters/generate/<project_id>", methods=["GET"])
+@require_auth
 def stream_character_generation(project_id):
     """Server-Sent Events for character generation progress"""
     def generate():
@@ -78,7 +82,7 @@ def stream_character_generation(project_id):
                 
                 prompt = f"{name} comic book character, full body, clear colors"
                 img_bytes = bp_service.generate_character_image(name, prompt)
-                image_url, thumb_url = s3_service.upload_image_bytes(img_bytes, f"characters/{project_id}")
+                image_url, thumb_url = s3_service.upload_image_bytes(img_bytes, category="output", filename=name)
                 
                 char_data = {
                     "character_id": name,
@@ -116,6 +120,7 @@ def stream_character_generation(project_id):
     )
 
 @stream_bp.route("/panels/generate/<project_id>", methods=["GET"])
+@require_auth
 def stream_panel_generation(project_id):
     """Server-Sent Events for panel generation progress"""
     def generate():
@@ -137,7 +142,7 @@ def stream_panel_generation(project_id):
                 yield f"data: {json.dumps({'type': 'progress', 'current': idx + 1, 'total': total, 'panel_id': panel_script['panel_id']})}\n\n"
                 
                 img_bytes = bp_service.generate_panel_image(panel_script["description"], characters)
-                image_url, thumb_url = s3_service.upload_image_bytes(img_bytes, f"panels/{project_id}")
+                image_url, thumb_url = s3_service.upload_image_bytes(img_bytes, category="output", filename=panel_script['panel_id'])
                 
                 panel_data = {
                     "panel_id": panel_script["panel_id"],
@@ -174,6 +179,7 @@ def stream_panel_generation(project_id):
 
 
 @stream_bp.route("/story/generate/<project_id>", methods=["GET"])
+@require_auth
 def stream_story_generation(project_id):
     """Server-Sent Events for story generation"""
     def generate():

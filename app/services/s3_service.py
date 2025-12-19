@@ -1,6 +1,7 @@
 import os
 import uuid
 from io import BytesIO
+from datetime import datetime
 from PIL import Image
 from app.config import Config
 
@@ -29,27 +30,45 @@ class S3Service:
             os.makedirs(self.local_dir, exist_ok=True)
             print(f"Using LOCAL storage: {self.local_dir}")
 
-    def upload_image_bytes(self, data: bytes, key_prefix: str) -> (str, str):
-        """Upload images to R2 and return public URLs"""
+    def _generate_path(self, category: str, filename: str) -> str:
+        """Helper to generate descriptive storage path: uploads/YYYY-MM-DD/category/HHMMSS_filename"""
+        now = datetime.now()
+        date_folder = now.strftime("%Y-%m-%d")
+        time_prefix = now.strftime("%H%M%S")
         
+        # Clean filename: remove spaces, ensure extension
+        clean_name = filename.replace(" ", "_")
+        if not (clean_name.endswith('.png') or clean_name.endswith('.jpg') or clean_name.endswith('.pdf')):
+            clean_name += ".png"
+            
+        return f"uploads/{date_folder}/{category}/{time_prefix}_{clean_name}"
+
+    def upload_image_bytes(self, data: bytes, category: str = "output", filename: str = None) -> (str, str):
+        """Upload images to R2 and return public URLs with descriptive naming"""
+        
+        # Generate filename if not provided
+        if not filename:
+            filename = f"image_{uuid.uuid4().hex[:8]}"
+            
         # Fallback to local if R2 not available
         if not self.client:
-            return self._upload_local(data, key_prefix)
+            return self._upload_local(data, category, filename)
         
         try:
-            image_id = uuid.uuid4().hex
+            # Generate paths
+            original_key = self._generate_path(category, filename)
             
-            # Organize in comic-flow folder with proper structure
-            # key_prefix examples: "characters/693a...", "panels/693a..."
-            original_key = f"comic-flow/{key_prefix}/{image_id}.png"
-            thumb_key = f"comic-flow/{key_prefix}/thumb_{image_id}.png"
+            # Thumbnail naming convention
+            thumb_name = filename.split('.')[0] + "_thumb.png"
+            thumb_key = self._generate_path("thumbnails", thumb_name)
             
             # Upload original image
             self.client.put_object(
                 Bucket=self.bucket,
                 Key=original_key,
                 Body=data,
-                ContentType='image/png'
+                ContentType='image/png',
+                ACL='public-read'
             )
             
             # Create and upload thumbnail
@@ -63,25 +82,21 @@ class S3Service:
                 Bucket=self.bucket,
                 Key=thumb_key,
                 Body=thumb_buffer.getvalue(),
-                ContentType='image/png'
+                ContentType='image/png',
+                ACL='public-read'
             )
             
             # Construct public URLs
             if self.public_url and self.public_url != "https://pub-xxx.r2.dev":
-                # Use custom public URL if set
                 image_url = f"{self.public_url}/{original_key}"
                 thumb_url = f"{self.public_url}/{thumb_key}"
             else:
                 # Generate pre-signed URLs (valid for 7 days)
                 image_url = self.client.generate_presigned_url(
-                    'get_object',
-                    Params={'Bucket': self.bucket, 'Key': original_key},
-                    ExpiresIn=604800  # 7 days
+                    'get_object', Params={'Bucket': self.bucket, 'Key': original_key}, ExpiresIn=604800
                 )
                 thumb_url = self.client.generate_presigned_url(
-                    'get_object',
-                    Params={'Bucket': self.bucket, 'Key': thumb_key},
-                    ExpiresIn=604800
+                    'get_object', Params={'Bucket': self.bucket, 'Key': thumb_key}, ExpiresIn=604800
                 )
             
             print(f"✅ R2 upload: {original_key}")
@@ -89,75 +104,30 @@ class S3Service:
             
         except Exception as e:
             print(f"❌ R2 upload error: {e}")
-            import traceback
-            traceback.print_exc()
-            # Fallback to mock URLs
-            return (
-                f"https://{self.bucket}/error.png",
-                f"https://{self.bucket}/error_thumb.png"
-            )
-    
-    def _upload_local(self, data: bytes, key_prefix: str) -> (str, str):
-        """Fallback local storage"""
-        try:
-            image_id = uuid.uuid4().hex
-            filename = f"{image_id}.png"
-            thumb_filename = f"thumb_{image_id}.png"
-            
-            # Create subdirectory
-            subdir_name = key_prefix.replace("/", "_")
-            subdir = os.path.join(self.local_dir, subdir_name)
-            os.makedirs(subdir, exist_ok=True)
-            
-            # Save original
-            filepath = os.path.join(subdir, filename)
-            with open(filepath, 'wb') as f:
-                f.write(data)
-            
-            # Save thumbnail
-            img = Image.open(BytesIO(data))
-            img.thumbnail((256, 256))
-            thumb_path = os.path.join(subdir, thumb_filename)
-            img.save(thumb_path, format="PNG")
-            
-            # Return localhost URLs
-            image_url = f"http://localhost:5000/static/uploads/{subdir_name}/{filename}"
-            thumb_url = f"http://localhost:5000/static/uploads/{subdir_name}/{thumb_filename}"
-            
-            print(f"Local save: {image_url}")
-            return image_url, thumb_url
-            
-        except Exception as e:
-            print(f"Local save error: {e}")
-            return ("http://localhost:5000/error.png", "http://localhost:5000/error_thumb.png")
-    
-    def upload_pdf(self, data: bytes, key_prefix: str, filename: str = "comic.pdf") -> str:
-        """Upload PDF to R2 (no thumbnail needed)"""
+            return (f"https://{self.bucket}/error.png", f"https://{self.bucket}/error_thumb.png")
+
+    def upload_pdf(self, data: bytes, filename: str = "comic.pdf") -> str:
+        """Upload PDF to R2 with descriptive naming"""
         
-        # Fallback to local if R2 not available
         if not self.client:
-            return self._upload_pdf_local(data, key_prefix, filename)
+            return self._upload_pdf_local(data, filename)
         
         try:
-            # Upload to comic-flow/pdfs/{project_id}/comic.pdf
-            pdf_key = f"comic-flow/pdfs/{key_prefix}/{filename}"
+            pdf_key = self._generate_path("output", filename if filename.endswith('.pdf') else filename + ".pdf")
             
             self.client.put_object(
                 Bucket=self.bucket,
                 Key=pdf_key,
                 Body=data,
-                ContentType='application/pdf'
+                ContentType='application/pdf',
+                ACL='public-read'
             )
             
-            # Construct public URL
             if self.public_url and self.public_url != "https://pub-xxx.r2.dev":
                 pdf_url = f"{self.public_url}/{pdf_key}"
             else:
-                # Generate pre-signed URL (valid for 7 days)
                 pdf_url = self.client.generate_presigned_url(
-                    'get_object',
-                    Params={'Bucket': self.bucket, 'Key': pdf_key},
-                    ExpiresIn=604800
+                    'get_object', Params={'Bucket': self.bucket, 'Key': pdf_key}, ExpiresIn=604800
                 )
             
             print(f"✅ R2 PDF upload: {pdf_key}")
@@ -166,22 +136,57 @@ class S3Service:
         except Exception as e:
             print(f"❌ R2 PDF upload error: {e}")
             return f"https://{self.bucket}/error.pdf"
-    
-    def _upload_pdf_local(self, data: bytes, key_prefix: str, filename: str) -> str:
+
+    def _upload_local(self, data: bytes, category: str, filename: str) -> (str, str):
+        """Fallback local storage with naming convention"""
+        try:
+            now = datetime.now()
+            date_folder = now.strftime("%Y-%m-%d")
+            time_prefix = now.strftime("%H%M%S")
+            clean_name = f"{time_prefix}_{filename.replace(' ', '_')}"
+            if not clean_name.endswith('.png'): clean_name += ".png"
+            
+            save_dir = os.path.join(self.local_dir, date_folder, category)
+            os.makedirs(save_dir, exist_ok=True)
+            
+            filepath = os.path.join(save_dir, clean_name)
+            with open(filepath, 'wb') as f:
+                f.write(data)
+                
+            # Thumbnail
+            thumb_dir = os.path.join(self.local_dir, date_folder, "thumbnails")
+            os.makedirs(thumb_dir, exist_ok=True)
+            thumb_name = clean_name.replace(".png", "_thumb.png")
+            thumb_path = os.path.join(thumb_dir, thumb_name)
+            
+            img = Image.open(BytesIO(data))
+            img.thumbnail((256, 256))
+            img.save(thumb_path, format="PNG")
+            
+            image_url = f"http://localhost:5000/static/uploads/{date_folder}/{category}/{clean_name}"
+            thumb_url = f"http://localhost:5000/static/uploads/{date_folder}/thumbnails/{thumb_name}"
+            return image_url, thumb_url
+        except Exception as e:
+            print(f"Local save error: {e}")
+            return ("http://localhost:5000/error.png", "http://localhost:5000/error_thumb.png")
+
+    def _upload_pdf_local(self, data: bytes, filename: str) -> str:
         """Fallback local PDF storage"""
         try:
-            subdir_name = key_prefix.replace("/", "_")
-            subdir = os.path.join(self.local_dir, "pdfs", subdir_name)
-            os.makedirs(subdir, exist_ok=True)
+            now = datetime.now()
+            date_folder = now.strftime("%Y-%m-%d")
+            time_prefix = now.strftime("%H%M%S")
+            clean_name = f"{time_prefix}_{filename.replace(' ', '_')}"
+            if not clean_name.endswith('.pdf'): clean_name += ".pdf"
             
-            filepath = os.path.join(subdir, filename)
+            save_dir = os.path.join(self.local_dir, date_folder, "output")
+            os.makedirs(save_dir, exist_ok=True)
+            
+            filepath = os.path.join(save_dir, clean_name)
             with open(filepath, 'wb') as f:
                 f.write(data)
             
-            pdf_url = f"http://localhost:5000/static/uploads/pdfs/{subdir_name}/{filename}"
-            print(f"Local PDF save: {pdf_url}")
-            return pdf_url
-            
+            return f"http://localhost:5000/static/uploads/{date_folder}/output/{clean_name}"
         except Exception as e:
             print(f"Local PDF save error: {e}")
             return "http://localhost:5000/error.pdf"

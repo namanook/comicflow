@@ -1,58 +1,70 @@
 from functools import wraps
 from flask import request, jsonify, g
-import jwt
-import os
+from pymongo import MongoClient
+from bson import ObjectId
+from datetime import datetime
+from app.config import Config
+
+# Connection for Auth specifically (xelta-dev)
+def get_auth_db():
+    client = MongoClient(Config.MONGO_URI)
+    return client[Config.AUTH_MONGO_DB]
 
 def require_auth(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         token = None
         
-        # Check Authorization header
+        # Extract Token from Authorization: Bearer <token>
         if 'Authorization' in request.headers:
             auth_header = request.headers['Authorization']
             if auth_header.startswith('Bearer '):
                 token = auth_header.split(" ")[1]
         
         if not token:
-            # Fallback: Check if user_id is in body (for dev/testing without token)
-            # CAUTION: In strictly secure prod, remove this fallback
-            if request.is_json:
-                data = request.get_json(silent=True)
-                if data and data.get('user_id'):
-                    g.user_id = data.get('user_id')
-                    return f(*args, **kwargs)
-            
-            return jsonify({'message': 'Token is missing'}), 401
+            return jsonify({'message': 'Authorization token is missing', 'success': False}), 401
 
         try:
-            # Decode token
-            # In production, verify signature with JWT_SECRET from env
-            # For now, we'll extract payload without verification if secret is missing,
-            # or use secret if provided.
-            secret = os.getenv('JWT_SECRET')
+            db = get_auth_db()
             
-            if secret:
-                data = jwt.decode(token, secret, algorithms=["HS256"])
+            # Verify Session in user_sessions
+            session = db.user_sessions.find_one({
+                "sessionToken": token,
+                "isActive": True,
+                "expiresAt": {"$gt": datetime.utcnow()}
+            })
+            
+            if not session:
+                return jsonify({'message': 'Invalid or expired session', 'success': False}), 401
+            
+            user_id = session.get("userId")
+            if not user_id:
+                return jsonify({'message': 'Session does not contain a user mapping', 'success': False}), 401
+            
+            # Ensure user_id is an ObjectId for the users collection query
+            if isinstance(user_id, str):
+                try:
+                    user_id_obj = ObjectId(user_id)
+                except:
+                    return jsonify({'message': 'Invalid User ID format in session', 'success': False}), 401
             else:
-                # Warning: Unverified decoding (only for dev/internal if trusted)
-                print("⚠️ JWT_SECRET not set, decoding without verification")
-                data = jwt.decode(token, options={"verify_signature": False})
-                
-            current_user_id = data.get('user_id') or data.get('sub') or data.get('_id')
+                user_id_obj = user_id
+
+            # Verify User in users collection
+            user = db.users.find_one({
+                "_id": user_id_obj,
+                "isActive": True
+            })
             
-            if not current_user_id:
-                return jsonify({'message': 'Token invalid: no user_id found'}), 401
+            if not user:
+                return jsonify({'message': 'User is inactive or does not exist', 'success': False}), 401
                 
-            g.user_id = str(current_user_id)
+            # Set global user_id (string version for consistent app usage)
+            g.user_id = str(user_id_obj)
             
-        except jwt.ExpiredSignatureError:
-            return jsonify({'message': 'Token has expired'}), 401
-        except jwt.InvalidTokenError:
-            return jsonify({'message': 'Token is invalid'}), 401
         except Exception as e:
-            print(f"Auth error: {e}")
-            return jsonify({'message': 'Authentication failed'}), 401
+            print(f"❌ Auth error: {e}")
+            return jsonify({'message': 'Authentication failed due to server error', 'success': False}), 500
 
         return f(*args, **kwargs)
 

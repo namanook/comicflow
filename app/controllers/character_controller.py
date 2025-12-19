@@ -44,7 +44,7 @@ class CharacterController:
         for name in unique_chars:
             prompt = f"{name} comic book character, full body, clear colors"
             img_bytes = self.byteplus.generate_character_image(name, prompt)
-            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, f"characters/{project_id}")
+            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=name)
             char = ComicCharacter(
                 character_id=name,
                 name=name,
@@ -170,7 +170,7 @@ class CharacterController:
             
             print(f"Generating character {character_id}...")
             img_bytes = byteplus.generate_character_image(character_id, prompt)
-            image_url, thumb_url = s3.upload_image_bytes(img_bytes, f"characters/{project_id}")
+            image_url, thumb_url = s3.upload_image_bytes(img_bytes, category="output", filename=character_id)
             
             # Update
             # Re-fetch in case of race? Ideally yes, but for now simple update

@@ -119,7 +119,7 @@ class PageController:
         buf.seek(0)
 
         pdf_bytes = buf.getvalue()
-        pdf_url = self.s3.upload_pdf(pdf_bytes, project_id, "comic.pdf")
+        pdf_url = self.s3.upload_pdf(pdf_bytes, filename=f"comic_{project_id}")
 
         self.mongo.update_project(project_id, {"pages": pages, "status": "pdf_ready", "pdf_url": pdf_url})
         self.mongo.append_chat(project_id, {
@@ -244,7 +244,7 @@ class PageController:
             
             # Upload PDF
             pdf_bytes = buf.getvalue()
-            pdf_url = s3.upload_pdf(pdf_bytes, project_id, "comic.pdf")
+            pdf_url = s3.upload_pdf(pdf_bytes, filename=f"comic_{project_id}")
             
             # Update project
             mongo.update_project(project_id, {
