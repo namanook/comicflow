@@ -15,14 +15,21 @@ def require_auth(f):
     def decorated(*args, **kwargs):
         token = None
         
-        # Extract Token from Authorization: Bearer <token>
-        if 'Authorization' in request.headers:
+        # PRIMARY: Check for X-Session-Token (frontend preference)
+        if 'X-Session-Token' in request.headers:
+            token = request.headers['X-Session-Token']
+        
+        # FALLBACK: Check for standard Authorization: Bearer <token>
+        if not token and 'Authorization' in request.headers:
             auth_header = request.headers['Authorization']
             if auth_header.startswith('Bearer '):
                 token = auth_header.split(" ")[1]
         
         if not token:
-            return jsonify({'message': 'Authorization token is missing', 'success': False}), 401
+            return jsonify({
+                'message': 'Authentication token is missing. Provide either X-Session-Token or Authorization header.', 
+                'success': False
+            }), 401
 
         try:
             db = get_auth_db()
