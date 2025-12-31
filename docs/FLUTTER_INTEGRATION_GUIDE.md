@@ -1379,4 +1379,17 @@ while (true) {
 
 **Contact**: matchbestsoftwareaiml@gmail.com
 
-**Last Updated**: December 19, 2025
+**Last Updated**: December 31, 2025
+
+---
+
+## 🆕 NEW FEATURES (Dec 31, 2025)
+
+**Major updates available! See [FEATURE_UPDATE_DEC_31_2025.md](./FEATURE_UPDATE_DEC_31_2025.md) for:**
+
+- ✨ **Async Panel Generation** - No more timeouts! Panels generate in background
+- ✨ **Character Editing** - Edit character attributes with simple descriptions
+- ⚠️ **Breaking Changes** - Migration guide included
+
+**These features require frontend updates - see migration guide!**
+
