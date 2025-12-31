@@ -41,15 +41,15 @@ class MongoService:
         return str(result.inserted_id)
 
     def get_project(self, project_id: str) -> Dict[str, Any]:
-        return self.projects.find_one({"_id": ObjectId(project_id)})
+        return self.projects.find_one({"_id": ObjectId(project_id.strip())})
 
     def update_project(self, project_id: str, update: Dict[str, Any]):
-        self.projects.update_one({"_id": ObjectId(project_id)}, {"$set": update})
+        self.projects.update_one({"_id": ObjectId(project_id.strip())}, {"$set": update})
 
     def append_chat(self, project_id: str, message: Dict[str, Any]):
-        message["project_id"] = ObjectId(project_id)
+        message["project_id"] = ObjectId(project_id.strip())
         message["created_at"] = datetime.datetime.utcnow()
         self.chat.insert_one(message)
 
     def get_chat(self, project_id: str) -> List[Dict[str, Any]]:
-        return list(self.chat.find({"project_id": ObjectId(project_id)}).sort("created_at", 1))
+        return list(self.chat.find({"project_id": ObjectId(project_id.strip())}).sort("created_at", 1))

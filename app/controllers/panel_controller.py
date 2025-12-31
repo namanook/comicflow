@@ -11,34 +11,53 @@ class PanelController:
         self.s3 = S3Service()
 
     def generate_all_panels(self, project_id: str) -> Dict[str, Any]:
-        """Generate ALL panels at once (Legacy method, kept for reference)"""
+        """Generate ALL panels asynchronously using threading"""
+        import threading
+        
         project = self.mongo.get_project(project_id)
         script = project.get("script", [])
-        characters = project.get("characters", [])  # This is usually a list of dicts or names?
         
-        # Ensure characters is a list of names for valid prompts
-        # Actually characters in project DB might be: [{"name": "Hero", "image": "url"}, ...]
-        # We need to extract names for the prompt helper
-        
+        # Create placeholder panels with "generating" status
         panels = []
         for panel_def in script:
             panel_id = panel_def["panel_id"]
-            comprehensive_prompt = self._create_comprehensive_panel_prompt(panel_def, script, project.get("characters", []))
-            
-            # Use updated service signature
-            img_bytes = self.byteplus.generate_panel_image(panel_id, comprehensive_prompt)
-            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=panel_id)
-            
-            panel = ComicPanelImage(
-                panel_id=panel_id,
-                image_url=image_url,
-                thumb_url=thumb_url,
-                prompt=comprehensive_prompt
+            comprehensive_prompt = self._create_comprehensive_panel_prompt(
+                panel_def, script, project.get("characters", [])
             )
-            panels.append(panel.__dict__)
-
-        self.mongo.update_project(project_id, {"panels": panels, "status": "panels_ready"})
-        return {"project_id": project_id, "panels": panels}
+            
+            # Create placeholder
+            panel = {
+                "panel_id": panel_id,
+                "image_url": "",
+                "thumb_url": "",
+                "prompt": comprehensive_prompt,
+                "status": "generating",
+                "error": None
+            }
+            panels.append(panel)
+        
+        # Save placeholders to DB
+        self.mongo.update_project(project_id, {
+            "panels": panels, 
+            "status": "panels_generating"
+        })
+        
+        # Start background threads for each panel
+        for panel_def in script:
+            panel_id = panel_def["panel_id"]
+            thread = threading.Thread(
+                target=self._generate_panel_task,
+                args=(project_id, panel_id, "")
+            )
+            thread.start()
+        
+        # Return immediately (don't wait for generation)
+        return {
+            "project_id": project_id, 
+            "panels": panels,
+            "status": "generating",
+            "message": f"Started generating {len(panels)} panels in background"
+        }
 
     def generate_page_panels(self, project_id: str, panel_ids: List[str], page_num: int) -> Dict[str, Any]:
         """Generate panels for a specific page only"""

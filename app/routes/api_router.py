@@ -146,11 +146,55 @@ def generate_single_character(project_id):
     result = char_ctrl.regenerate_character(project_id, char_id)
     return jsonify(result)
 
+@api_bp.route("/characters/<project_id>/<character_id>", methods=["GET"])
+@require_auth
+def get_character_details(project_id, character_id):
+    """Get character with editable attributes"""
+    project = mongo.get_project(project_id)
+    if not project:
+        return jsonify({"error": "Project not found"}), 404
+    
+    chars = project.get("characters", [])
+    character = next((c for c in chars if c["character_id"] == character_id), None)
+    
+    if not character:
+        return jsonify({"error": "Character not found"}), 404
+    
+    # Parse prompt into editable attributes
+    prompt = character.get("prompt", "")
+    # Example: "Lira comic book character, full body, clear colors"
+    # Extract editable part (everything after "comic book character, ")
+    
+    editable_part = prompt
+    if "comic book character," in prompt:
+        editable_part = prompt.split("comic book character,", 1)[1].strip()
+    
+    attributes = {
+        "name": character.get("name", character_id),
+        "full_prompt": prompt,  # Original full prompt
+        "description": editable_part,  # Editable part only
+        "status": character.get("status", "unknown"),
+        "image_url": character.get("image_url", ""),
+        "thumb_url": character.get("thumb_url", "")
+    }
+    
+    return jsonify({
+        "character_id": character_id,
+        "character": character,
+        "attributes": attributes,
+        "help": "Modify 'description' and POST to /characters/regenerate with updated text (e.g., 'female warrior, red hair, golden armor')"
+    })
+
 @api_bp.route("/characters/regenerate/<project_id>/<character_id>", methods=["POST"])
 @require_auth
 def regenerate_character(project_id, character_id):
     data = request.get_json(silent=True) or {}
-    custom_prompt = data.get("prompt")
+    custom_prompt = data.get("prompt") or data.get("description")
+    
+    # If user provides description instead of full prompt, format it
+    if custom_prompt and "comic book character" not in custom_prompt.lower():
+        custom_prompt = f"{character_id} comic book character, {custom_prompt}"
+    
     result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt)
     return jsonify(result)
 
