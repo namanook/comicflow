@@ -21,6 +21,12 @@ class Config:
     BYTEPLUS_MODEL_IMAGE: str = os.getenv("BYTEPLUS_MODEL_IMAGE", "seedream-4.0")
     DEBUG: bool = os.getenv("DEBUG", "True").lower() == "true"
 
+    # Credit System Settings
+    ENABLE_CREDIT_SYSTEM: bool = os.getenv("ENABLE_CREDIT_SYSTEM", "false").lower() == "true"
+    COST_STORY: int = int(os.getenv("COST_STORY", 40))
+    COST_SCRIPT: int = int(os.getenv("COST_SCRIPT", 40))
+    COST_IMAGE: int = int(os.getenv("COST_IMAGE", 1000))
+
     @staticmethod
     def validate() -> bool:
         required = [

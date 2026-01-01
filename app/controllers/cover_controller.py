@@ -2,6 +2,8 @@ from typing import Dict, Any
 from app.services.mongo_service import MongoService
 from app.services.byteplus_service import BytePlusService
 from app.services.s3_service import S3Service
+from app.services.credit_service import credits
+from app.config import Config
 import threading
 
 class CoverController:
@@ -10,7 +12,7 @@ class CoverController:
         self.byteplus = BytePlusService()
         self.s3 = S3Service()
 
-    def generate_cover(self, project_id: str, custom_prompt: str = "") -> Dict[str, Any]:
+    def generate_cover(self, project_id: str, custom_prompt: str = "", user_id: str = None) -> Dict[str, Any]:
         """Start async cover generation"""
         project = self.mongo.get_project(project_id)
         if not project:
@@ -26,13 +28,13 @@ class CoverController:
         # Start thread
         thread = threading.Thread(
             target=self._generate_cover_task,
-            args=(project_id, custom_prompt)
+            args=(project_id, custom_prompt, user_id)
         )
         thread.start()
 
         return {"status": "generating", "message": "Cover generation started"}
 
-    def _generate_cover_task(self, project_id: str, custom_prompt: str):
+    def _generate_cover_task(self, project_id: str, custom_prompt: str, user_id: str = None):
         try:
             # New instances for thread safety
             mongo = MongoService()
@@ -155,6 +157,21 @@ class CoverController:
                 "approved": False
             }
             mongo.update_project(project_id, {"cover": cover})
+
+            # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+            if user_id and Config.ENABLE_CREDIT_SYSTEM:
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Comic Cover Generation",
+                        reference_id=project_id,
+                        metadata={"prompt": final_prompt}
+                    )
+                    print(f"💰 Credits deducted for cover of project {project_id}")
+                except Exception as ce:
+                    print(f"⚠️ Failed to deduct credits for cover: {ce}")
+
             print(f"✅ Cover generated for project {project_id}")
 
         except Exception as e:
