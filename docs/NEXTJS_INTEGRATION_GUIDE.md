@@ -694,3 +694,18 @@ try {
 Developed by **Antigravity AI Team** 🚀
 
 For questions or support: **matchbestsoftwareaiml@gmail.com**
+
+**Last Updated:** December 31, 2025
+
+---
+
+## 🆕 NEW FEATURES (Dec 31, 2025)
+
+**Major updates available! See [NEXTJS_FEATURE_UPDATE_DEC_31_2025.md](./NEXTJS_FEATURE_UPDATE_DEC_31_2025.md) for:**
+
+- ✨ **Async Panel Generation** - Real-time progress tracking, no more timeouts!
+- ✨ **Character Editing** - Edit character attributes with simple descriptions
+- ⚠️ **Breaking Changes** - Migration guide included
+
+**These features require code updates - see migration guide!**
+

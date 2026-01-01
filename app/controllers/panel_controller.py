@@ -3,6 +3,8 @@ from app.services.mongo_service import MongoService
 from app.services.byteplus_service import BytePlusService
 from app.services.s3_service import S3Service
 from app.models.project import ComicPanelImage
+from app.services.credit_service import credits
+from app.config import Config
 
 class PanelController:
     def __init__(self):
@@ -10,7 +12,7 @@ class PanelController:
         self.byteplus = BytePlusService()
         self.s3 = S3Service()
 
-    def generate_all_panels(self, project_id: str) -> Dict[str, Any]:
+    def generate_all_panels(self, project_id: str, user_id: str = None) -> Dict[str, Any]:
         """Generate ALL panels asynchronously using threading"""
         import threading
         
@@ -47,7 +49,7 @@ class PanelController:
             panel_id = panel_def["panel_id"]
             thread = threading.Thread(
                 target=self._generate_panel_task,
-                args=(project_id, panel_id, "")
+                args=(project_id, panel_id, "", user_id)
             )
             thread.start()
         
@@ -138,7 +140,7 @@ class PanelController:
         self.mongo.update_project(project_id, {"panels": existing_panels})
         return {"project_id": project_id, "panels": res_panels}
 
-    def regenerate_panel(self, project_id: str, panel_id: str, custom_prompt: str = "") -> Dict[str, Any]:
+    def regenerate_panel(self, project_id: str, panel_id: str, custom_prompt: str = "", user_id: str = None) -> Dict[str, Any]:
         """Start async panel generation and return immediately"""
         import threading
         
@@ -161,13 +163,13 @@ class PanelController:
         # 2. Start background thread
         thread = threading.Thread(
             target=self._generate_panel_task,
-            args=(project_id, panel_id, custom_prompt)
+            args=(project_id, panel_id, custom_prompt, user_id)
         )
         thread.start()
         
         return {"status": "generating", "message": "Generation started"}
 
-    def _generate_panel_task(self, project_id: str, panel_id: str, custom_prompt: str):
+    def _generate_panel_task(self, project_id: str, panel_id: str, custom_prompt: str, user_id: str = None):
         """Background task for generation"""
         try:
             # Create FRESH service instances for thread safety
@@ -210,6 +212,21 @@ class PanelController:
                     break
             
             mongo.update_project(project_id, {"panels": existing_panels})
+            
+            # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+            if user_id and Config.ENABLE_CREDIT_SYSTEM:
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Panel Generation (Async)",
+                        reference_id=f"{project_id}_{panel_id}",
+                        metadata={"panel_id": panel_id}
+                    )
+                    print(f"💰 Credits deducted for panel {panel_id}")
+                except Exception as ce:
+                    print(f"⚠️ Failed to deduct credits for {panel_id} post-success: {ce}")
+            
             print(f"✅ Background generation complete for {panel_id}")
 
         except Exception as e:

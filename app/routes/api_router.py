@@ -1,10 +1,14 @@
 from app.middleware.auth import require_auth
+from app.middleware.credits import require_credits
 from flask import Blueprint, request, jsonify, g
+from bson import ObjectId
 from app.controllers.script_controller import ScriptController
 from app.controllers.character_controller import CharacterController
 from app.controllers.panel_controller import PanelController
 from app.controllers.page_controller import PageController
 from app.services.mongo_service import MongoService
+from app.services.credit_service import credits
+from app.config import Config
 
 api_bp = Blueprint("api", __name__)
 
@@ -13,6 +17,28 @@ char_ctrl = CharacterController()
 panel_ctrl = PanelController()
 page_ctrl = PageController()
 mongo = MongoService()
+
+@api_bp.route("/credits/balance", methods=["GET"])
+@require_auth
+def get_balance():
+    balance = credits.get_user_credits(g.user_id)
+    return jsonify({
+        "credits": balance,
+        "user_id": g.user_id
+    })
+
+@api_bp.route("/credits/history", methods=["GET"])
+@require_auth
+def get_credit_history():
+    from app.middleware.auth import get_auth_db
+    db = get_auth_db()
+    transactions = list(db.credit_transactions.find({"userId": ObjectId(g.user_id)}).sort("createdAt", -1).limit(50))
+    for tx in transactions:
+        tx["_id"] = str(tx["_id"])
+        tx["userId"] = str(tx["userId"])
+        if "referenceId" in tx: tx["referenceId"] = str(tx["referenceId"])
+    
+    return jsonify(transactions)
 
 @api_bp.route("/chat/<project_id>", methods=["GET"])
 @require_auth
@@ -52,10 +78,24 @@ def get_project(project_id):
 # Story endpoints
 @api_bp.route("/story/generate/<project_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_STORY)
 def generate_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
     result = story_ctrl.generate_story_from_concept(project_id)
+    
+    # 2. Deduct ONLY on success
+    if result.get("success") is not False:  # Most controllers return success=True
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_STORY,
+                service="Story Generation",
+                reference_id=project_id
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+            
     return jsonify(result)
 
 @api_bp.route("/story/update/<project_id>", methods=["POST"])
@@ -78,6 +118,7 @@ def approve_story(project_id):
 
 @api_bp.route("/story/edit/<project_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_STORY)
 def edit_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -85,12 +126,40 @@ def edit_story(project_id):
     prompt = data.get("prompt", "")
     current_story = data.get("current_story", "")
     result = story_ctrl.edit_story_by_prompt(project_id, prompt, current_story)
+    
+    # 2. Deduct on success
+    if result.get("success") is not False:
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_STORY,
+                service="Story Refinement",
+                reference_id=project_id,
+                metadata={"prompt": prompt}
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+            
     return jsonify(result)
 
 @api_bp.route("/script/generate/<project_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_SCRIPT)
 def generate_script(project_id):
     result = script_ctrl.generate_script(project_id)
+    
+    # 2. Deduct on success
+    if result.get("success") is not False:
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_SCRIPT,
+                service="Script Generation",
+                reference_id=project_id
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+            
     return jsonify(result)
 
 @api_bp.route("/script/approve/<project_id>", methods=["POST"])
@@ -109,10 +178,25 @@ def update_script(project_id):
 
 @api_bp.route("/script/edit/<project_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_SCRIPT)
 def edit_script(project_id):
     data = request.get_json()
     prompt = data.get("prompt", "")
     result = script_ctrl.edit_script_by_prompt(project_id, prompt)
+    
+    # 2. Deduct on success
+    if result.get("success") is not False:
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_SCRIPT,
+                service="Script Refinement",
+                reference_id=project_id,
+                metadata={"prompt": prompt}
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+            
     return jsonify(result)
 
 @api_bp.route("/script/increase-panels/<project_id>", methods=["POST"])
@@ -139,11 +223,25 @@ def extract_characters(project_id):
 
 @api_bp.route("/characters/generate-single/<project_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_IMAGE)
 def generate_single_character(project_id):
     data = request.get_json(silent=True) or {}
     char_id = data.get("character_id")
-    # Reuse regenerate to generate initial image
     result = char_ctrl.regenerate_character(project_id, char_id)
+    
+    # 2. Deduct on success
+    if result.get("status") == "complete" or result.get("success") is True:
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_IMAGE,
+                service="Character Generation",
+                reference_id=f"{project_id}_{char_id}",
+                metadata={"character_id": char_id}
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+            
     return jsonify(result)
 
 @api_bp.route("/characters/<project_id>/<character_id>", methods=["GET"])
@@ -187,6 +285,7 @@ def get_character_details(project_id, character_id):
 
 @api_bp.route("/characters/regenerate/<project_id>/<character_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_IMAGE)
 def regenerate_character(project_id, character_id):
     data = request.get_json(silent=True) or {}
     custom_prompt = data.get("prompt") or data.get("description")
@@ -196,6 +295,20 @@ def regenerate_character(project_id, character_id):
         custom_prompt = f"{character_id} comic book character, {custom_prompt}"
     
     result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt)
+    
+    # 2. Deduct on success
+    if result.get("status") == "complete" or result.get("success") is True:
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_IMAGE,
+                service="Character Regeneration",
+                reference_id=f"{project_id}_{character_id}",
+                metadata={"character_id": character_id, "prompt": custom_prompt}
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+            
     return jsonify(result)
 
 @api_bp.route("/characters/status/<project_id>/<character_id>", methods=["GET"])
@@ -213,15 +326,50 @@ def approve_characters(project_id):
 @api_bp.route("/panels/generate/<project_id>", methods=["POST"])
 @require_auth
 def generate_panels(project_id):
-    result = panel_ctrl.generate_all_panels(project_id)
+    # 1. Get project to count panels
+    project = mongo.get_project(project_id)
+    if not project:
+        return jsonify({"error": "Project not found"}), 404
+    
+    script = project.get("script", [])
+    panel_count = len(script)
+    total_required = panel_count * Config.COST_IMAGE
+
+    # 2. Check credits
+    if not credits.check_credits(g.user_id, total_required):
+        return jsonify({
+            "error": "Insufficient credits", 
+            "required": total_required,
+            "available": credits.get_user_credits(g.user_id),
+            "needed_per_panel": Config.COST_IMAGE,
+            "panel_count": panel_count
+        }), 402
+
+    # 3. Start async generation (Deduction will happen per-panel in background)
+    result = panel_ctrl.generate_all_panels(project_id, user_id=g.user_id)
     return jsonify(result)
 
 @api_bp.route("/panels/edit/<project_id>/<panel_id>", methods=["POST"])
 @require_auth
+@require_credits(Config.COST_IMAGE)
 def edit_panel(project_id, panel_id):
     data = request.get_json()
     prompt = data.get("prompt", "")
-    result = panel_ctrl.regenerate_panel_by_prompt(project_id, panel_id, prompt)
+    result = panel_ctrl.regenerate_panel(project_id, panel_id, prompt, user_id=g.user_id)
+    
+    # 2. Deduct on success
+    if result.get("status") == "complete" or result.get("success") is True:
+        try:
+            credits.deduct_credits_and_log(
+                user_id=g.user_id,
+                amount=Config.COST_IMAGE,
+                service="Panel Refinement",
+                reference_id=f"{project_id}_{panel_id}",
+                metadata={"panel_id": panel_id, "prompt": prompt}
+            )
+        except Exception as e:
+            print(f"⚠️ Credit deduction failed after success: {e}")
+
     return jsonify(result)
 
 @api_bp.route("/pdf/generate/<project_id>", methods=["POST"])
