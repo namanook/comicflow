@@ -212,7 +212,7 @@ def increase_panels(project_id):
 @api_bp.route("/characters/generate/<project_id>", methods=["POST"])
 @require_auth
 def generate_characters(project_id):
-    result = char_ctrl.generate_characters_from_script(project_id)
+    result = char_ctrl.generate_characters_from_script(project_id, user_id=g.user_id)
     return jsonify(result)
 
 @api_bp.route("/characters/extract/<project_id>", methods=["POST"])
@@ -227,21 +227,8 @@ def extract_characters(project_id):
 def generate_single_character(project_id):
     data = request.get_json(silent=True) or {}
     char_id = data.get("character_id")
-    result = char_ctrl.regenerate_character(project_id, char_id)
-    
-    # 2. Deduct on success
-    if result.get("status") == "complete" or result.get("success") is True:
-        try:
-            credits.deduct_credits_and_log(
-                user_id=g.user_id,
-                amount=Config.COST_IMAGE,
-                service="Character Generation",
-                reference_id=f"{project_id}_{char_id}",
-                metadata={"character_id": char_id}
-            )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
-            
+    # Controller now handles success-only deduction internally
+    result = char_ctrl.regenerate_character(project_id, char_id, user_id=g.user_id)
     return jsonify(result)
 
 @api_bp.route("/characters/<project_id>/<character_id>", methods=["GET"])
@@ -294,21 +281,8 @@ def regenerate_character(project_id, character_id):
     if custom_prompt and "comic book character" not in custom_prompt.lower():
         custom_prompt = f"{character_id} comic book character, {custom_prompt}"
     
-    result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt)
-    
-    # 2. Deduct on success
-    if result.get("status") == "complete" or result.get("success") is True:
-        try:
-            credits.deduct_credits_and_log(
-                user_id=g.user_id,
-                amount=Config.COST_IMAGE,
-                service="Character Regeneration",
-                reference_id=f"{project_id}_{character_id}",
-                metadata={"character_id": character_id, "prompt": custom_prompt}
-            )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
-            
+    # Controller now handles success-only deduction internally
+    result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt, user_id=g.user_id)
     return jsonify(result)
 
 @api_bp.route("/characters/status/<project_id>/<character_id>", methods=["GET"])
@@ -355,21 +329,8 @@ def generate_panels(project_id):
 def edit_panel(project_id, panel_id):
     data = request.get_json()
     prompt = data.get("prompt", "")
+    # Controller now handles success-only deduction internally in background
     result = panel_ctrl.regenerate_panel(project_id, panel_id, prompt, user_id=g.user_id)
-    
-    # 2. Deduct on success
-    if result.get("status") == "complete" or result.get("success") is True:
-        try:
-            credits.deduct_credits_and_log(
-                user_id=g.user_id,
-                amount=Config.COST_IMAGE,
-                service="Panel Refinement",
-                reference_id=f"{project_id}_{panel_id}",
-                metadata={"panel_id": panel_id, "prompt": prompt}
-            )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
-
     return jsonify(result)
 
 @api_bp.route("/pdf/generate/<project_id>", methods=["POST"])

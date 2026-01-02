@@ -9,7 +9,8 @@
 6. [Complete API Reference](#complete-api-reference)
 7. [End-to-End Workflow](#end-to-end-workflow)
 8. [Error Handling](#error-handling)
-9. [Storage Structure](#storage-structure)
+9. [Billing & Credit System](#billing--credit-system)
+10. [Storage Structure](#storage-structure)
 
 ---
 
@@ -92,7 +93,30 @@ Authorization: Bearer sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
 
 ---
 
-## 🛠️ Setup & Dependencies
+## � Billing & Credit System
+
+The Comic Flow API uses a **"Pay-per-Success"** credit model. Users are only charged when AI content is successfully generated and delivered.
+
+### 1. Credit Costs
+| Operation | Cost (Credits) | Deduction Logic |
+|-----------|----------------|----------------|
+| **Story Generation** | 40 | Deducted on success |
+| **Script Generation** | 40 | Deducted on success |
+| **Character Image** | 1000 | Deducted after S3 upload |
+| **Panel Image** | 1000 | Deducted per-panel (Async) |
+| **Comic Cover** | 1000 | Deducted after S3 upload |
+
+### 2. Success-Only Deductions
+If an AI generation fails (e.g., content filter hit or network error), **ZERO credits are deducted**. This ensures fair billing for your users.
+
+### 3. Insufficient Credits (402 Error)
+If a user's balance is lower than the required amount, the API returns:
+- **Status Code**: `402 Payment Required`
+- **Body**: `{"success": false, "message": "Insufficient credits", "required": 1000, "available": 50}`
+
+---
+
+## �🛠️ Setup & Dependencies
 
 ### pubspec.yaml
 ```yaml
@@ -229,6 +253,38 @@ class ComicCharacter {
   bool get hasError => status == 'error';
 }
 ```
+
+class CreditTransaction {
+  final String id;
+  final String userId;
+  final int amount;
+  final String type;
+  final String service;
+  final int balanceAfter;
+  final DateTime createdAt;
+
+  CreditTransaction({
+    required this.id,
+    required this.userId,
+    required this.amount,
+    required this.type,
+    required this.service,
+    required this.balanceAfter,
+    required this.createdAt,
+  });
+
+  factory CreditTransaction.fromJson(Map<String, dynamic> json) {
+    return CreditTransaction(
+      id: json['_id'],
+      userId: json['userId'] ?? json['user_id'],
+      amount: json['amount'],
+      type: json['type'],
+      service: json['service'],
+      balanceAfter: json['balanceAfter'] ?? json['balance_after'],
+      createdAt: DateTime.parse(json['createdAt'] ?? json['created_at']),
+    );
+  }
+}
 
 ### lib/models/script_panel.dart
 ```dart
@@ -590,14 +646,41 @@ class ComicApiService {
   }
 
   Future<Map<String, dynamic>> checkPdfStatus(String projectId) async {
-    final response = await http.get(
-      Uri.parse('$baseUrl/pdf/status/$projectId'),
-      headers: _authHeaders,
-    );
-    _handleError(response);
-    return jsonDecode(response.body);
+    try {
+      final response = await _dio.get('/pdf/status/$projectId');
+      return response.data;
+    } on DioException catch (e) {
+      _handleDioError(e);
+      rethrow; // Re-throw after handling
+    }
+  }
+
+  // ========== 💰 CREDIT SYSTEM ==========
+
+  // Check current balance
+  Future<Map<String, dynamic>> getCreditsBalance() async {
+    try {
+      final response = await _dio.get('/credits/balance');
+      return response.data; // returns {"credits": 5000, "user_id": "..."}
+    } on DioException catch (e) {
+      _handleDioError(e);
+      rethrow;
+    }
+  }
+
+  // Get transaction history (last 50)
+  Future<List<CreditTransaction>> getCreditsHistory() async {
+    try {
+      final response = await _dio.get('/credits/history');
+      final List<dynamic> data = response.data;
+      return data.map((item) => CreditTransaction.fromJson(item)).toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+      rethrow;
+    }
   }
 }
+
 ```
 
 ---
@@ -988,6 +1071,58 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
+### 17. Get Credits Balance
+
+**Endpoint**: `GET /api/v1/credits/balance`
+
+**Request Headers**:
+```
+Authorization: Bearer sess_NWZhZmEx...
+```
+
+**Response** (200):
+```json
+{
+  "credits": 5000,
+  "user_id": "692403bd956fdfc6228647a4"
+}
+```
+
+---
+
+### 18. Get Credits History
+
+**Endpoint**: `GET /api/v1/credits/history`
+
+**Request Headers**:
+```
+Authorization: Bearer sess_NWZhZmEx...
+```
+
+**Response** (200):
+```json
+[
+  {
+    "id": "txn_123",
+    "user_id": "692403bd956fdfc6228647a4",
+    "type": "purchase",
+    "amount": 10000,
+    "description": "Credit pack purchase",
+    "timestamp": "2025-12-19T10:00:00Z"
+  },
+  {
+    "id": "txn_124",
+    "user_id": "692403bd956fdfc6228647a4",
+    "type": "deduction",
+    "amount": -500,
+    "description": "Story generation",
+    "timestamp": "2025-12-19T10:05:00Z"
+  }
+]
+```
+
+---
+
 ## 🔄 End-to-End Workflow
 
 ### Complete Comic Generation Flow
@@ -1070,7 +1205,7 @@ class ComicGenerationWorkflow {
       await api.approveCharacters(projectId!);
       print('\n✅ All characters approved');
 
-      // === STEP 5: GENERATE PANELS ===
+      // === STEP 5: GENERATE PANELS ===i mean
       print('\n🖼️ Generating all panels...');
       await api.generateAllPanels(projectId!);
 
@@ -1157,6 +1292,7 @@ Future<void> main() async {
 - **200**: Success
 - **201**: Resource created
 - **401**: Unauthorized (invalid/expired token)
+- **402**: Payment Required (insufficient credits)
 - **404**: Resource not found
 - **500**: Server error
 
@@ -1165,11 +1301,14 @@ Future<void> main() async {
 try {
   final projectId = await api.createProject(concept);
 } on Exception catch (e) {
-  if (e.toString().contains('401')) {
+  if (e.toString().contains('401') || e.toString().contains('Session expired')) {
     // Token expired - logout and redirect to login
     await logout();
     Navigator.pushReplacementNamed(context, '/login');
-  } else if (e.toString().contains('500')) {
+  } else if (e.toString().contains('402') || e.toString().contains('Insufficient credits')) {
+    // Insufficient credits - show top-up dialog
+    showErrorDialog('Insufficient credits. Please top up your account.');
+  } else if (e.toString().contains('500') || e.toString().contains('Server error')) {
     // Server error - show retry dialog
     showErrorDialog('Server error. Please try again.');
   } else {
@@ -1257,6 +1396,20 @@ class ComicApiService {
       // Trigger logout
       onUnauthorized?.call();
       throw Exception('Session expired. Please login again.');
+    } else if (response.statusCode == 402) {
+      throw Exception('Insufficient credits. Please top up your account.');
+    }
+    // ... rest of error handling
+  }
+
+  void _handleDioError(DioException error) {
+    if (error.response != null) {
+      if (error.response!.statusCode == 401) {
+        onUnauthorized?.call();
+        throw Exception('Session expired. Please login again.');
+      } else if (error.response!.statusCode == 402) {
+        throw Exception('Insufficient credits. Please top up your account.');
+      }
     }
     // ... rest of error handling
   }
@@ -1380,16 +1533,3 @@ while (true) {
 **Contact**: matchbestsoftwareaiml@gmail.com
 
 **Last Updated**: December 31, 2025
-
----
-
-## 🆕 NEW FEATURES (Dec 31, 2025)
-
-**Major updates available! See [FEATURE_UPDATE_DEC_31_2025.md](./FEATURE_UPDATE_DEC_31_2025.md) for:**
-
-- ✨ **Async Panel Generation** - No more timeouts! Panels generate in background
-- ✨ **Character Editing** - Edit character attributes with simple descriptions
-- ⚠️ **Breaking Changes** - Migration guide included
-
-**These features require frontend updates - see migration guide!**
-

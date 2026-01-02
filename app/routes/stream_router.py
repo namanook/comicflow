@@ -1,12 +1,16 @@
 from app.middleware.auth import require_auth
 from flask import Blueprint, request, Response, stream_with_context, g
 from app.services.mongo_service import MongoService
+from app.middleware.credits import require_credits
+from app.services.credit_service import credits
+from app.config import Config
 import json
 
 stream_bp = Blueprint("stream", __name__)
 
 @stream_bp.route("/script/generate/<project_id>", methods=["GET"])
 @require_auth
+@require_credits(Config.COST_SCRIPT)
 def stream_script_generation(project_id):
 
     """Server-Sent Events endpoint for real-time script generation"""
@@ -40,6 +44,17 @@ def stream_script_generation(project_id):
                     "content": "Script generated via stream",
                     "step": "script"
                 })
+                
+                # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=g.user_id,
+                        amount=Config.COST_SCRIPT,
+                        service="Script Generation (Stream)",
+                        reference_id=project_id
+                    )
+                except Exception as ce:
+                    print(f"⚠️ Credit deduction failed for script stream: {ce}")
                 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
@@ -77,6 +92,13 @@ def stream_character_generation(project_id):
             characters = []
             total = len(unique_names)
             
+            # --- CREDIT CHECK (BATCH) ---
+            required_credits = total * Config.COST_IMAGE
+            balance = credits.get_user_credits(g.user_id)
+            if Config.ENABLE_CREDIT_SYSTEM and balance < required_credits:
+                yield f"data: {json.dumps({'type': 'error', 'message': f'Insufficient credits. Required: {required_credits}, Available: {balance}'})}\n\n"
+                return
+
             for idx, name in enumerate(unique_names):
                 yield f"data: {json.dumps({'type': 'progress', 'current': idx + 1, 'total': total, 'name': name})}\n\n"
                 
@@ -93,6 +115,18 @@ def stream_character_generation(project_id):
                     "thumb_url": thumb_url
                 }
                 characters.append(char_data)
+
+                # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=g.user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Character Generation (Stream)",
+                        reference_id=f"{project_id}_{name}",
+                        metadata={"character_name": name}
+                    )
+                except Exception as ce:
+                    print(f"⚠️ Credit deduction failed for character {name}: {ce}")
                 
                 yield f"data: {json.dumps({'type': 'character', 'data': char_data})}\n\n"
             
@@ -138,6 +172,13 @@ def stream_panel_generation(project_id):
             panels = []
             total = len(script)
             
+            # --- CREDIT CHECK (BATCH) ---
+            required_credits = total * Config.COST_IMAGE
+            balance = credits.get_user_credits(g.user_id)
+            if Config.ENABLE_CREDIT_SYSTEM and balance < required_credits:
+                yield f"data: {json.dumps({'type': 'error', 'message': f'Insufficient credits. Required: {required_credits}, Available: {balance}'})}\n\n"
+                return
+
             for idx, panel_script in enumerate(script):
                 yield f"data: {json.dumps({'type': 'progress', 'current': idx + 1, 'total': total, 'panel_id': panel_script['panel_id']})}\n\n"
                 
@@ -151,6 +192,18 @@ def stream_panel_generation(project_id):
                     "characters": panel_script.get("characters", [])
                 }
                 panels.append(panel_data)
+
+                # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=g.user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Panel Generation (Stream)",
+                        reference_id=f"{project_id}_{panel_script['panel_id']}",
+                        metadata={"panel_id": panel_script['panel_id']}
+                    )
+                except Exception as ce:
+                    print(f"⚠️ Credit deduction failed for panel {panel_script['panel_id']}: {ce}")
                 
                 yield f"data: {json.dumps({'type': 'panel', 'data': panel_data})}\n\n"
             
@@ -180,6 +233,7 @@ def stream_panel_generation(project_id):
 
 @stream_bp.route("/story/generate/<project_id>", methods=["GET"])
 @require_auth
+@require_credits(Config.COST_STORY)
 def stream_story_generation(project_id):
     """Server-Sent Events for story generation"""
     def generate():
@@ -208,6 +262,17 @@ def stream_story_generation(project_id):
                     "content": "Story generated via stream",
                     "step": "story"
                 })
+                
+                # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=g.user_id,
+                        amount=Config.COST_STORY,
+                        service="Story Generation (Stream)",
+                        reference_id=project_id
+                    )
+                except Exception as ce:
+                    print(f"⚠️ Credit deduction failed for story stream: {ce}")
                 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
