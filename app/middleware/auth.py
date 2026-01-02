@@ -15,15 +15,21 @@ def require_auth(f):
     def decorated(*args, **kwargs):
         token = None
         
-        # PRIMARY: Check for X-Session-Token (frontend preference)
+        # 1. PRIMARY: Check for X-Session-Token (frontend preference)
         if 'X-Session-Token' in request.headers:
             token = request.headers['X-Session-Token']
         
-        # FALLBACK: Check for standard Authorization: Bearer <token>
+        # 2. FALLBACK: Check for standard Authorization: Bearer <token>
         if not token and 'Authorization' in request.headers:
             auth_header = request.headers['Authorization']
             if auth_header.startswith('Bearer '):
                 token = auth_header.split(" ")[1]
+
+        # 3. DEBUG BYPASS: Only if NO token is provided and we are in DEBUG mode
+        if not token and Config.DEBUG:
+            g.user_id = "692403bd956fdfc6228647a4" # Using Naman's ID for local testing
+            print(f"⚠️ DEBUG MODE (No Token): Using test user_id {g.user_id}")
+            return f(*args, **kwargs)
         
         if not token:
             return jsonify({

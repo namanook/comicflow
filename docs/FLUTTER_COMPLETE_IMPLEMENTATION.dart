@@ -123,6 +123,38 @@ class ScriptPanel {
   }
 }
 
+class CreditTransaction {
+  final String id;
+  final String userId;
+  final int amount;
+  final String type;
+  final String service;
+  final int balanceAfter;
+  final DateTime createdAt;
+
+  CreditTransaction({
+    required this.id,
+    required this.userId,
+    required this.amount,
+    required this.type,
+    required this.service,
+    required this.balanceAfter,
+    required this.createdAt,
+  });
+
+  factory CreditTransaction.fromJson(Map<String, dynamic> json) {
+    return CreditTransaction(
+      id: json['_id'],
+      userId: json['userId'],
+      amount: json['amount'],
+      type: json['type'],
+      service: json['service'],
+      balanceAfter: json['balanceAfter'],
+      createdAt: DateTime.parse(json['createdAt']),
+    );
+  }
+}
+
 // ============================================================================
 // 3. API SERVICE WITH PROPER AUTHENTICATION
 // ============================================================================
@@ -332,6 +364,27 @@ class ComicApiService {
     }
   }
 
+  // ========== 💰 CREDIT ENDPOINTS ==========
+
+  Future<Map<String, dynamic>> getCreditsBalance() async {
+    try {
+      final response = await _dio.get('/credits/balance');
+      return response.data;
+    } on DioException catch (e) {
+      throw _handleError(e);
+    }
+  }
+
+  Future<List<CreditTransaction>> getCreditsHistory() async {
+    try {
+      final response = await _dio.get('/credits/history');
+      final List<dynamic> historyJson = response.data;
+      return historyJson.map((json) => CreditTransaction.fromJson(json)).toList();
+    } on DioException catch (e) {
+      throw _handleError(e);
+    }
+  }
+
   // ========== ERROR HANDLING ==========
 
   String _handleError(DioException e) {
@@ -342,6 +395,8 @@ class ComicApiService {
       switch (statusCode) {
         case 401:
           return 'Unauthorized: $message. Please login again.';
+        case 402:
+          return 'Insufficient Credits: $message. Please top up your account.';
         case 404:
           return 'Not Found: Resource does not exist';
         case 500:

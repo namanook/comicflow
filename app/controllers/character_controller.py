@@ -1,8 +1,11 @@
 from typing import Dict, Any, List
+import threading
 from app.services.mongo_service import MongoService
 from app.services.byteplus_service import BytePlusService
 from app.services.s3_service import S3Service
 from app.models.project import ComicCharacter
+from app.services.credit_service import credits
+from app.config import Config
 
 class CharacterController:
     def __init__(self):
@@ -10,7 +13,8 @@ class CharacterController:
         self.byteplus = BytePlusService()
         self.s3 = S3Service()
 
-    def generate_characters_from_script(self, project_id: str) -> Dict[str, Any]:
+    def generate_characters_from_script(self, project_id: str, user_id: str = None) -> Dict[str, Any]:
+        """Generate ALL characters from the approved script"""
         project = self.mongo.get_project(project_id)
         
         # Check if script is approved
@@ -54,6 +58,19 @@ class CharacterController:
                 thumb_url=thumb_url
             )
             characters.append(char.__dict__)
+            
+            # --- CREDIT DEDUCTION (BATCH) ---
+            if user_id and Config.ENABLE_CREDIT_SYSTEM:
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Character Generation (Batch)",
+                        reference_id=f"{project_id}_{name}",
+                        metadata={"character_name": name}
+                    )
+                except Exception as ce:
+                    print(f"⚠️ Credit deduction failed for character {name}: {ce}")
 
         self.mongo.update_project(project_id, {
             "characters": characters,
@@ -115,9 +132,8 @@ class CharacterController:
         self.mongo.update_project(project_id, {"characters": characters})
         return {"project_id": project_id, "characters": characters}
 
-    def regenerate_character(self, project_id: str, character_id: str, custom_prompt: str = None) -> Dict[str, Any]:
+    def regenerate_character(self, project_id: str, character_id: str, custom_prompt: str = None, user_id: str = None) -> Dict[str, Any]:
         """Start async generation for a single character"""
-        import threading
         
         # 1. Update DB status
         project = self.mongo.get_project(project_id)
@@ -139,13 +155,14 @@ class CharacterController:
         # 2. Start Thread
         thread = threading.Thread(
             target=self._regenerate_character_task,
-            args=(project_id, character_id, custom_prompt)
+            args=(project_id, character_id, custom_prompt, user_id)
         )
         thread.start()
         
         return {"status": "generating", "message": "Character generation started"}
 
-    def _regenerate_character_task(self, project_id: str, character_id: str, custom_prompt: str):
+    def _regenerate_character_task(self, project_id: str, character_id: str, custom_prompt: str, user_id: str = None):
+        """Background task for single character generation/regeneration"""
         try:
             mongo = MongoService()
             s3 = S3Service()
@@ -154,11 +171,9 @@ class CharacterController:
             project = mongo.get_project(project_id)
             chars = project.get("characters", [])
             
-            target_idx = -1
             target = None
-            for idx, c in enumerate(chars):
+            for c in chars:
                 if c["character_id"] == character_id:
-                    target_idx = idx
                     target = c
                     break
             
@@ -172,21 +187,34 @@ class CharacterController:
             img_bytes = byteplus.generate_character_image(character_id, prompt)
             image_url, thumb_url = s3.upload_image_bytes(img_bytes, category="output", filename=character_id)
             
-            # Update
-            # Re-fetch in case of race? Ideally yes, but for now simple update
-            project = mongo.get_project(project_id) # Refresh
+            # Update DB with successful results
+            project = mongo.get_project(project_id) 
             chars = project.get("characters", [])
-            # Find index again (order might change?) - assuming order stable
+            
             for idx, c in enumerate(chars):
-                 if c["character_id"] == character_id:
-                      chars[idx]["image_url"] = image_url
-                      chars[idx]["thumb_url"] = thumb_url
-                      chars[idx]["status"] = "complete"
-                      if custom_prompt:
-                           chars[idx]["prompt"] = prompt
-                      break
+                if c["character_id"] == character_id:
+                    chars[idx]["image_url"] = image_url
+                    chars[idx]["thumb_url"] = thumb_url
+                    chars[idx]["prompt"] = prompt
+                    chars[idx]["status"] = "complete"
+                    chars[idx]["error"] = None
+                    break
             
             mongo.update_project(project_id, {"characters": chars})
+
+            # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
+            if user_id and Config.ENABLE_CREDIT_SYSTEM:
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Character Regeneration (Async)",
+                        reference_id=f"{project_id}_{character_id}",
+                        metadata={"character_id": character_id}
+                    )
+                except Exception as ce:
+                    print(f"⚠️ Credit deduction failed for character {character_id}: {ce}")
+            
             print(f"✅ Character {character_id} complete")
 
         except Exception as e:
@@ -204,6 +232,7 @@ class CharacterController:
                 pass
 
     def get_character_status(self, project_id: str, character_id: str) -> Dict[str, Any]:
+        """Check status of a specific character generation"""
         project = self.mongo.get_project(project_id)
         chars = project.get("characters", [])
         for c in chars:
@@ -224,22 +253,3 @@ class CharacterController:
             "status": "characters_approved"
         })
         return {"project_id": project_id, "approved": True}
-
-    def edit_character(self, project_id: str, character_id: str, edit_prompt: str) -> Dict[str, Any]:
-        project = self.mongo.get_project(project_id)
-        chars = project.get("characters", [])
-        target = None
-        for c in chars:
-            if c["character_id"] == character_id:
-                target = c
-                break
-        if not target:
-            return {"error": "character_not_found"}
-
-        self.mongo.append_chat(project_id, {
-            "role": "user",
-            "content": f"Edit {character_id}: {edit_prompt}",
-            "step": "character_edit"
-        })
-        # Later: use in-stream image edit with Seedream
-        return {"project_id": project_id, "character": target, "note": "Character edit prompt stored"}

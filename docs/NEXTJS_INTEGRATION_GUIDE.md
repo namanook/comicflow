@@ -91,6 +91,16 @@ export interface ApiResponse<T = any> {
   data?: T;
   error?: string;
 }
+
+export interface CreditTransaction {
+  _id: string;
+  userId: string;
+  amount: number;
+  type: 'deduction' | 'refund';
+  service: string;
+  balanceAfter: number;
+  createdAt: string;
+}
 ```
 
 ---
@@ -333,6 +343,21 @@ export class ComicApiService {
     error?: string;
   }> {
     const response = await fetch(`${BASE_URL}/pdf/status/${projectId}`, {
+      headers: this.authHeaders,
+    });
+    return response.json();
+  }
+
+  // 💰 15. Credit System Endpoints
+  async getCreditsBalance(): Promise<{ credits: number; user_id: string }> {
+    const response = await fetch(`${BASE_URL}/credits/balance`, {
+      headers: this.authHeaders,
+    });
+    return response.json();
+  }
+
+  async getCreditsHistory(): Promise<CreditTransaction[]> {
+    const response = await fetch(`${BASE_URL}/credits/history`, {
       headers: this.authHeaders,
     });
     return response.json();
@@ -679,6 +704,10 @@ try {
   if (error.message.includes('401')) {
     // Token expired - redirect to login
     router.push('/login');
+  } else if (error.message.includes('402')) {
+    // Insufficient credits
+    toast.error('Insufficient credits. Please top up your account.');
+    openCreditModal();
   } else if (error.message.includes('500')) {
     // Server error
     toast.error('Server error - please try again');
@@ -703,9 +732,7 @@ For questions or support: **matchbestsoftwareaiml@gmail.com**
 
 **Major updates available! See [NEXTJS_FEATURE_UPDATE_DEC_31_2025.md](./NEXTJS_FEATURE_UPDATE_DEC_31_2025.md) for:**
 
-- ✨ **Async Panel Generation** - Real-time progress tracking, no more timeouts!
-- ✨ **Character Editing** - Edit character attributes with simple descriptions
-- ⚠️ **Breaking Changes** - Migration guide included
-
-**These features require code updates - see migration guide!**
+- ✨ **Refine Story & Script** - Edit by prompt functionality
+- ✨ **Async Panel Generation** - Non-blocking flow with polling
+- ✨ **Character Editing** - Attribute modification and regeneration
 
