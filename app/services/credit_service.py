@@ -64,7 +64,7 @@ class CreditService:
         # 2. Log Transaction (Audit Trail)
         transaction = {
             "userId": ObjectId(user_id),
-            "type": "deduction",
+            "type": "USAGE",
             "amount": amount,
             "balanceBefore": balance_before,
             "balanceAfter": balance_after,
