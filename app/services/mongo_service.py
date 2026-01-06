@@ -1,8 +1,12 @@
-from pymongo import MongoClient
+"""MongoDB service for project and chat management."""
+from datetime import datetime, timezone
+from typing import Any, Dict, List
+
 from bson import ObjectId
+from bson.errors import InvalidId
+from pymongo import MongoClient
+
 from app.config import Config
-from typing import Dict, Any, List
-import datetime
 
 class MongoService:
     def __init__(self):
@@ -20,7 +24,7 @@ class MongoService:
         # Convert user_id to ObjectId if possible for proper linking
         try:
             uid = ObjectId(user_id)
-        except:
+        except InvalidId:
             uid = user_id
 
         doc = {
@@ -34,7 +38,7 @@ class MongoService:
             "characters_approved": False,
             "panels": [],
             "pages": [],
-            "created_at": datetime.datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
             "status": "concept_received"
         }
         result = self.projects.insert_one(doc)
@@ -48,7 +52,7 @@ class MongoService:
 
     def append_chat(self, project_id: str, message: Dict[str, Any]):
         message["project_id"] = ObjectId(project_id.strip())
-        message["created_at"] = datetime.datetime.utcnow()
+        message["created_at"] = datetime.now(timezone.utc)
         self.chat.insert_one(message)
 
     def get_chat(self, project_id: str) -> List[Dict[str, Any]]:

@@ -1,14 +1,20 @@
+"""API routes for Comic Flow."""
+import logging
+
+from bson import ObjectId
+from flask import Blueprint, g, jsonify, request
+
+from app.config import Config
+from app.controllers.character_controller import CharacterController
+from app.controllers.page_controller import PageController
+from app.controllers.panel_controller import PanelController
+from app.controllers.script_controller import ScriptController
 from app.middleware.auth import require_auth
 from app.middleware.credits import require_credits
-from flask import Blueprint, request, jsonify, g
-from bson import ObjectId
-from app.controllers.script_controller import ScriptController
-from app.controllers.character_controller import CharacterController
-from app.controllers.panel_controller import PanelController
-from app.controllers.page_controller import PageController
-from app.services.mongo_service import MongoService
 from app.services.credit_service import credits
-from app.config import Config
+from app.services.mongo_service import MongoService
+
+logger = logging.getLogger("comic_flow.api_router")
 
 api_bp = Blueprint("api", __name__)
 
@@ -93,8 +99,8 @@ def generate_story(project_id):
                 service="Story Generation",
                 reference_id=project_id
             )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
+        except Exception as err:
+            logger.warning("Credit deduction failed after success: %s", err)
             
     return jsonify(result)
 
@@ -137,8 +143,8 @@ def edit_story(project_id):
                 reference_id=project_id,
                 metadata={"prompt": prompt}
             )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
+        except Exception as err:
+            logger.warning("Credit deduction failed after success: %s", err)
             
     return jsonify(result)
 
@@ -157,8 +163,8 @@ def generate_script(project_id):
                 service="Script Generation",
                 reference_id=project_id
             )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
+        except Exception as err:
+            logger.warning("Credit deduction failed after success: %s", err)
             
     return jsonify(result)
 
@@ -194,8 +200,8 @@ def edit_script(project_id):
                 reference_id=project_id,
                 metadata={"prompt": prompt}
             )
-        except Exception as e:
-            print(f"⚠️ Credit deduction failed after success: {e}")
+        except Exception as err:
+            logger.warning("Credit deduction failed after success: %s", err)
             
     return jsonify(result)
 
