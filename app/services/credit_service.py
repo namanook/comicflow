@@ -1,67 +1,89 @@
+"""Credit service for managing user credits with atomic operations."""
 import datetime
-from typing import Dict, Any, Optional
+import logging
+from typing import Any, Dict, Optional
+
 from bson import ObjectId
-from flask import g
-from pymongo import ReturnDocument # Needed for atomic state retrieval
+from pymongo import ReturnDocument
+
 from app.config import Config
 from app.middleware.auth import get_auth_db
 
+logger = logging.getLogger("comic_flow.credits")
+
+
 class CreditService:
-    def __init__(self):
+    """Service for managing user credits with bank-grade atomic operations."""
+
+    def __init__(self) -> None:
+        """Initialize the credit service with database connection."""
         self.db = get_auth_db()
 
     def get_user_credits(self, user_id: str) -> int:
-        """Get the current credit balance of a user from the 'xelta' (auth) database."""
+        """Get the current credit balance of a user from the auth database."""
         user = self.db.users.find_one({"_id": ObjectId(user_id)})
         if not user:
             return 0
-        return user.get("credits", 0)
+        return int(user.get("credits", 0))
 
     def check_credits(self, user_id: str, required_amount: int) -> bool:
         """Check if a user has enough credits."""
         if not Config.ENABLE_CREDIT_SYSTEM:
             return True
-        
+
         balance = self.get_user_credits(user_id)
         return balance >= required_amount
 
     def deduct_credits_and_log(
-        self, 
-        user_id: str, 
-        amount: int, 
-        service: str, 
-        reference_id: str, 
+        self,
+        user_id: str,
+        amount: int,
+        service: str,
+        reference_id: str,
         metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Deduct credits from user and log the transaction.
-        Uses atomic find_one_and_update to prevent race conditions and ensure 
-        data integrity even under heavy concurrent load. I.e., Bank-Grade logic.
+
+        Uses atomic find_one_and_update to prevent race conditions and ensure
+        data integrity even under heavy concurrent load.
+
+        Args:
+            user_id: The user's ID.
+            amount: Credits to deduct.
+            service: Name of the service being charged.
+            reference_id: Reference ID for the transaction.
+            metadata: Optional additional metadata.
+
+        Returns:
+            Dictionary with transaction details.
+
+        Raises:
+            Exception: If insufficient credits.
         """
         if not Config.ENABLE_CREDIT_SYSTEM:
             return {"status": "disabled"}
 
-        # 1. ATOMIC UPDATE + RETURN OLD DOC (Bank-Grade Shield)
-        # This checks for balance and deducts in a single clock cycle at the DB level.
+        # ATOMIC UPDATE + RETURN OLD DOC (Bank-Grade Shield)
         result = self.db.users.find_one_and_update(
             {"_id": ObjectId(user_id), "credits": {"$gte": amount}},
             {
                 "$inc": {"credits": -amount, "totalCreditsUsed": amount},
                 "$currentDate": {"updatedAt": True}
             },
-            return_document=ReturnDocument.BEFORE # Get the state BEFORE deduction for perfect logging
+            return_document=ReturnDocument.BEFORE
         )
 
         if not result:
-            # If we reach here, either the user doesn't exist or they hit zero credits 
-            # while this request was processing.
             current_balance = self.get_user_credits(user_id)
-            raise Exception(f"Insufficient credits. Required: {amount}, Available: {current_balance}")
+            raise Exception(
+                f"Insufficient credits. Required: {amount}, Available: {current_balance}"
+            )
 
-        balance_before = result.get("credits", 0)
+        balance_before = int(result.get("credits", 0))
         balance_after = balance_before - amount
 
-        # 2. Log Transaction (Audit Trail)
+        # Log Transaction (Audit Trail) - Using timezone-aware datetime
         transaction = {
             "userId": ObjectId(user_id),
             "type": "USAGE",
@@ -72,12 +94,15 @@ class CreditService:
             "referenceId": reference_id,
             "status": "completed",
             "metadata": metadata or {},
-            "createdAt": datetime.datetime.utcnow()
+            "createdAt": datetime.datetime.now(datetime.timezone.utc)
         }
-        
+
         tx_result = self.db.credit_transactions.insert_one(transaction)
 
-        print(f"💰 {service} charged {amount} to {user_id}. New balance: {balance_after}")
+        logger.info(
+            "%s charged %d credits to user %s. New balance: %d",
+            service, amount, user_id, balance_after
+        )
 
         return {
             "success": True,

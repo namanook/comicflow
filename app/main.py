@@ -1,7 +1,16 @@
-from flask import Flask
+"""
+Comic Flow API - Main Application Entry Point.
+
+This module initializes the Flask application with secure CORS configuration,
+registers all blueprints, and provides basic API documentation endpoints.
+"""
+import logging
+import sys
+from typing import Any, Dict, Tuple
+
+from flask import Flask, Response
 from flask_cors import CORS
 from dotenv import load_dotenv
-import os
 
 # Load env before imports that depend on it
 load_dotenv()
@@ -12,71 +21,99 @@ from app.routes.panel_router import panel_bp
 from app.routes.cover_router import cover_bp
 from app.config import Config
 
-app = Flask(__name__)
-CORS(app)
-
-# Add security headers to fix CSP issues
-@app.after_request
-def add_security_headers(response):
-    # Allow frontend JavaScript to work
-    response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:;"
-    # Enable CORS for all origins
-    response.headers['Access-Control-Allow-Origin'] = '*'
-    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
-    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
-    return response
+# Configure root logger
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+logger = logging.getLogger("comic_flow.main")
 
 
-if not Config.validate():
-    raise SystemExit("Missing config – Antigravity asked you above to fix .env")
+def create_app() -> Flask:
+    """Application factory for creating the Flask app instance."""
+    application = Flask(__name__)
 
-app.register_blueprint(api_bp, url_prefix="/api/v1")
-app.register_blueprint(stream_bp, url_prefix="/api/v1/stream")
-app.register_blueprint(panel_bp, url_prefix="/api/v1")
-app.register_blueprint(cover_bp, url_prefix="/api/v1")
+    # Secure CORS configuration using allowed origins from config
+    CORS(
+        application,
+        origins=Config.ALLOWED_ORIGINS,
+        supports_credentials=True,
+        allow_headers=["Content-Type", "Authorization", "X-Session-Token"],
+        methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    )
 
-from app.middleware.auth import require_auth
+    # Register blueprints
+    application.register_blueprint(api_bp, url_prefix="/api/v1")
+    application.register_blueprint(stream_bp, url_prefix="/api/v1/stream")
+    application.register_blueprint(panel_bp, url_prefix="/api/v1")
+    application.register_blueprint(cover_bp, url_prefix="/api/v1")
 
-# API-only deployment - no frontend
-@app.route("/")
-@require_auth
-def root():
-    """API info endpoint for developers"""
-    return {
-        "service": "Comic Flow API",
-        "version": "1.0.0",
-        "status": "running",
-        "documentation": "/api/v1/docs",
-        "health_check": "/health",
-        "endpoints": {
-            "projects": "/api/v1/project",
-            "story": "/api/v1/stream/story/generate/{project_id}",
-            "script": "/api/v1/stream/script/generate/{project_id}",
-            "characters": "/api/v1/characters/*",
-            "panels": "/api/v1/panels/*",
-            "pdf": "/api/v1/pdf/*"
-        }
-    }, 200
+    # Add security headers
+    @application.after_request
+    def add_security_headers(response: Response) -> Response:
+        """Add security headers to all responses."""
+        csp_policy = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; "
+            "font-src 'self' data:;"
+        )
+        response.headers['Content-Security-Policy'] = csp_policy
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['X-XSS-Protection'] = '1; mode=block'
+        return response
 
-@app.route('/health')
-@require_auth
-def health():
-    """Health check endpoint for load balancers"""
-    return {"status": "healthy", "service": "comic-generator-api"}, 200
+    # Import auth after app creation to avoid circular imports
+    from app.middleware.auth import require_auth
 
-@app.route('/api/v1/docs')
-@require_auth
-def api_docs():
+    @application.route("/")
+    @require_auth
+    def root() -> Tuple[Dict[str, Any], int]:
+        """API info endpoint for developers."""
+        return {
+            "service": "Comic Flow API",
+            "version": "1.0.0",
+            "status": "running",
+            "documentation": "/api/v1/docs",
+            "health_check": "/health",
+            "endpoints": {
+                "projects": "/api/v1/project",
+                "story": "/api/v1/stream/story/generate/{project_id}",
+                "script": "/api/v1/stream/script/generate/{project_id}",
+                "characters": "/api/v1/characters/*",
+                "panels": "/api/v1/panels/*",
+                "pdf": "/api/v1/pdf/*"
+            }
+        }, 200
 
-    """API documentation endpoint"""
+    @application.route('/health')
+    @require_auth
+    def health() -> Tuple[Dict[str, str], int]:
+        """Health check endpoint for load balancers."""
+        return {"status": "healthy", "service": "comic-generator-api"}, 200
+
+    @application.route('/api/v1/docs')
+    @require_auth
+    def api_docs() -> Tuple[Dict[str, Any], int]:
+        """API documentation endpoint."""
+        return _get_api_documentation(), 200
+
+    return application
+
+
+def _get_api_documentation() -> Dict[str, Any]:
+    """Return API documentation dictionary."""
     return {
         "Comic Flow API Documentation": {
             "base_url": "/api/v1",
-            "authentication": "None (add JWT in production)",
+            "authentication": "Bearer Token (X-Session-Token header)",
             "endpoints": {
                 "POST /project": {
                     "description": "Create new comic project",
-                    "body": {"user_id": "string", "concept": "string"}
+                    "body": {"concept": "string"}
                 },
                 "GET /project/{id}": {
                     "description": "Get project by ID"
@@ -118,16 +155,19 @@ def api_docs():
                 }
             }
         }
-    }, 200
+    }
 
+
+# Validate config before creating app
+if not Config.validate():
+    logger.critical("Configuration validation failed. Exiting.")
+    sys.exit(1)
+
+app = create_app()
 
 
 if __name__ == "__main__":
-    print("Antigravity Comic Generator - Phase 1 (no knowledge base yet, stream-ready)")
-    print("- Story -> Script (editable via prompts, future: LLM streaming/in_stream)")
-    print("- Script -> Characters (editable, locked for all panels)")
-    print("- Characters -> Panels (editable via prompts, future: Seedream streaming/in_stream)")
-    print("- Panels -> Pages (4-5 per page) -> PDF")
-    print("- All stored in S3; URLs + chat in MongoDB")
-    print("- Antigravity will ASK YOU if any required config is missing.")
+    logger.info("Antigravity Comic Generator - Phase 1 (stream-ready)")
+    logger.info("Story -> Script -> Characters -> Panels -> PDF")
+    logger.info("All stored in R2; URLs + chat in MongoDB")
     app.run(host="0.0.0.0", port=5000, debug=Config.DEBUG)

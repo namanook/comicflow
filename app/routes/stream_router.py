@@ -1,10 +1,16 @@
+"""Streaming routes for real-time generation via Server-Sent Events."""
+import json
+import logging
+
+from flask import Blueprint, Response, g, stream_with_context
+
+from app.config import Config
 from app.middleware.auth import require_auth
-from flask import Blueprint, request, Response, stream_with_context, g
-from app.services.mongo_service import MongoService
 from app.middleware.credits import require_credits
 from app.services.credit_service import credits
-from app.config import Config
-import json
+from app.services.mongo_service import MongoService
+
+logger = logging.getLogger("comic_flow.stream_router")
 
 stream_bp = Blueprint("stream", __name__)
 
@@ -54,7 +60,7 @@ def stream_script_generation(project_id):
                         reference_id=project_id
                     )
                 except Exception as ce:
-                    print(f"⚠️ Credit deduction failed for script stream: {ce}")
+                    logger.warning("Credit deduction failed for script stream: %s", ce)
                 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
@@ -126,7 +132,7 @@ def stream_character_generation(project_id):
                         metadata={"character_name": name}
                     )
                 except Exception as ce:
-                    print(f"⚠️ Credit deduction failed for character {name}: {ce}")
+                    logger.warning("Credit deduction failed for character %s: %s", name, ce)
                 
                 yield f"data: {json.dumps({'type': 'character', 'data': char_data})}\n\n"
             
@@ -203,7 +209,7 @@ def stream_panel_generation(project_id):
                         metadata={"panel_id": panel_script['panel_id']}
                     )
                 except Exception as ce:
-                    print(f"⚠️ Credit deduction failed for panel {panel_script['panel_id']}: {ce}")
+                    logger.warning("Credit deduction failed for panel %s: %s", panel_script['panel_id'], ce)
                 
                 yield f"data: {json.dumps({'type': 'panel', 'data': panel_data})}\n\n"
             
@@ -272,7 +278,7 @@ def stream_story_generation(project_id):
                         reference_id=project_id
                     )
                 except Exception as ce:
-                    print(f"⚠️ Credit deduction failed for story stream: {ce}")
+                    logger.warning("Credit deduction failed for story stream: %s", ce)
                 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
