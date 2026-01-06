@@ -8,7 +8,9 @@ from app.config import Config
 from app.middleware.auth import require_auth
 from app.middleware.credits import require_credits
 from app.services.credit_service import credits
+from app.services.credit_service import credits
 from app.services.mongo_service import MongoService
+from app.middleware.limiter import limiter
 
 logger = logging.getLogger("comic_flow.stream_router")
 
@@ -16,6 +18,7 @@ stream_bp = Blueprint("stream", __name__)
 
 @stream_bp.route("/script/generate/<project_id>", methods=["GET"])
 @require_auth
+@limiter.limit("5/minute")
 @require_credits(Config.COST_SCRIPT)
 def stream_script_generation(project_id):
 
@@ -77,6 +80,7 @@ def stream_script_generation(project_id):
 
 @stream_bp.route("/characters/generate/<project_id>", methods=["GET"])
 @require_auth
+@limiter.limit("5/minute")
 def stream_character_generation(project_id):
     """Server-Sent Events for character generation progress"""
     def generate():
@@ -161,6 +165,7 @@ def stream_character_generation(project_id):
 
 @stream_bp.route("/panels/generate/<project_id>", methods=["GET"])
 @require_auth
+@limiter.limit("5/minute")
 def stream_panel_generation(project_id):
     """Server-Sent Events for panel generation progress"""
     def generate():
@@ -239,6 +244,7 @@ def stream_panel_generation(project_id):
 
 @stream_bp.route("/story/generate/<project_id>", methods=["GET"])
 @require_auth
+@limiter.limit("5/minute")
 @require_credits(Config.COST_STORY)
 def stream_story_generation(project_id):
     """Server-Sent Events for story generation"""

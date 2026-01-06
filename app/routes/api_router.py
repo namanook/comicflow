@@ -13,6 +13,7 @@ from app.middleware.auth import require_auth
 from app.middleware.credits import require_credits
 from app.services.credit_service import credits
 from app.services.mongo_service import MongoService
+from app.middleware.limiter import limiter
 
 logger = logging.getLogger("comic_flow.api_router")
 
@@ -86,6 +87,7 @@ def get_project(project_id):
 # Story endpoints
 @api_bp.route("/story/generate/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("5/minute")
 @require_credits(Config.COST_STORY)
 def generate_story(project_id):
     from app.controllers.story_controller import StoryController
@@ -126,6 +128,7 @@ def approve_story(project_id):
 
 @api_bp.route("/story/edit/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("5/minute")
 @require_credits(Config.COST_STORY)
 def edit_story(project_id):
     from app.controllers.story_controller import StoryController
@@ -152,6 +155,7 @@ def edit_story(project_id):
 
 @api_bp.route("/script/generate/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("5/minute")
 @require_credits(Config.COST_SCRIPT)
 def generate_script(project_id):
     result = script_ctrl.generate_script(project_id)
@@ -186,6 +190,7 @@ def update_script(project_id):
 
 @api_bp.route("/script/edit/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("5/minute")
 @require_credits(Config.COST_SCRIPT)
 def edit_script(project_id):
     data = request.get_json()
@@ -219,6 +224,7 @@ def increase_panels(project_id):
 
 @api_bp.route("/characters/generate/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("5/minute")
 def generate_characters(project_id):
     result = char_ctrl.generate_characters_from_script(project_id, user_id=g.user_id)
     return jsonify(result)
@@ -231,6 +237,7 @@ def extract_characters(project_id):
 
 @api_bp.route("/characters/generate-single/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("10/minute")
 @require_credits(Config.COST_IMAGE)
 def generate_single_character(project_id):
     data = request.get_json(silent=True) or {}
@@ -280,6 +287,7 @@ def get_character_details(project_id, character_id):
 
 @api_bp.route("/characters/regenerate/<project_id>/<character_id>", methods=["POST"])
 @require_auth
+@limiter.limit("10/minute")
 @require_credits(Config.COST_IMAGE)
 def regenerate_character(project_id, character_id):
     data = request.get_json(silent=True) or {}
@@ -307,6 +315,7 @@ def approve_characters(project_id):
 
 @api_bp.route("/panels/generate/<project_id>", methods=["POST"])
 @require_auth
+@limiter.limit("5/minute")
 def generate_panels(project_id):
     # 1. Get project to count panels
     project = mongo.get_project(project_id)
@@ -333,6 +342,7 @@ def generate_panels(project_id):
 
 @api_bp.route("/panels/edit/<project_id>/<panel_id>", methods=["POST"])
 @require_auth
+@limiter.limit("10/minute")
 @require_credits(Config.COST_IMAGE)
 def edit_panel(project_id, panel_id):
     data = request.get_json()

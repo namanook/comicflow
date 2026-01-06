@@ -11,6 +11,7 @@ from typing import Any, Dict, Tuple
 from flask import Flask, Response
 from flask_cors import CORS
 from dotenv import load_dotenv
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # Load env before imports that depend on it
 load_dotenv()
@@ -20,6 +21,7 @@ from app.routes.stream_router import stream_bp
 from app.routes.panel_router import panel_bp
 from app.routes.cover_router import cover_bp
 from app.config import Config
+from app.middleware.limiter import init_limiter
 
 # Configure root logger
 logging.basicConfig(
@@ -33,6 +35,12 @@ logger = logging.getLogger("comic_flow.main")
 def create_app() -> Flask:
     """Application factory for creating the Flask app instance."""
     application = Flask(__name__)
+    
+    # Trust headers from proxy (e.g. Cloudflare, Nginx) for correct IP rate limiting
+    application.wsgi_app = ProxyFix(application.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
+
+    # Initialize Rate Limiter
+    init_limiter(application)
 
     # Secure CORS configuration using allowed origins from config
     CORS(
