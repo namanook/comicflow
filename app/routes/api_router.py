@@ -42,6 +42,8 @@ def get_credit_history():
     for tx in transactions:
         tx["_id"] = str(tx["_id"])
         tx["userId"] = str(tx["userId"])
+        if "resourceId" in tx: tx["resourceId"] = str(tx["resourceId"])
+        # Backward compatibility for old records
         if "referenceId" in tx: tx["referenceId"] = str(tx["referenceId"])
     
     return jsonify(transactions)

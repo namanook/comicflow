@@ -84,17 +84,17 @@ class CreditService:
         balance_after = balance_before - amount
 
         # Log Transaction (Audit Trail) - Using timezone-aware datetime
+        # Log Transaction (Audit Trail) - Schema matching existing system
+        now = datetime.datetime.now(datetime.timezone.utc)
         transaction = {
-            "userId": ObjectId(user_id),
             "type": "USAGE",
-            "amount": amount,
-            "balanceBefore": balance_before,
-            "balanceAfter": balance_after,
-            "service": service,
-            "referenceId": reference_id,
-            "status": "completed",
-            "metadata": metadata or {},
-            "createdAt": datetime.datetime.now(datetime.timezone.utc)
+            "amount": -amount,  # Negative for deductions
+            "balance": balance_after,
+            "description": f"Used {amount} credits for {service}: {reference_id}",
+            "resourceId": reference_id,
+            "userId": ObjectId(user_id),
+            "createdAt": now,
+            "updatedAt": now
         }
 
         tx_result = self.db.credit_transactions.insert_one(transaction)
