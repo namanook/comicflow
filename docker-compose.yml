@@ -1,0 +1,38 @@
+version: '3.8'
+
+services:
+  # Redis for rate limiting
+  redis_db:
+    image: redis:7-alpine
+    container_name: comic-flow-redis
+    command: redis-server --requirepass redis123
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - comic-network
+
+  # Flask API
+  comic-flow:
+    build: .
+    container_name: comic-flow-api
+    env_file:
+      - .env
+    ports:
+      - "5000:5000"
+    depends_on:
+      - redis_db
+    restart: unless-stopped
+    networks:
+      - comic-network
+    volumes:
+      - ./logs:/app/logs
+
+networks:
+  comic-network:
+    driver: bridge
+
+volumes:
+  redis_data:
