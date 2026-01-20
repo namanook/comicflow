@@ -1,27 +1,70 @@
 # Comic Flow API - Next.js Integration Guide
 
-This comprehensive guide shows how to integrate the **Comic Flow API** (`https://comicflow.xelta.ai`) into a Next.js application with **Bearer Token Authentication** and Server-Sent Events (SSE) support.
+This comprehensive guide shows how to integrate the **Comic Flow API** (`https://comicflow.xelta.ai`) into a Next.js application with **X-Session-Token Authentication** and Server-Sent Events (SSE) support.
 
 ## 🚀 Base Configuration
 
 - **Production URL**: `https://comicflow.xelta.ai`
 - **Base API Path**: `https://comicflow.xelta.ai/api/v1`
 - **Content-Type**: `application/json`
-- **Authentication**: Bearer Token (Required on ALL endpoints)
+- **Authentication**: `X-Session-Token` (Required on ALL endpoints)
 - **Framework**: Next.js 14+ (App Router)
 
 ---
 
 ## 🔐 Authentication System
 
-**ALL API endpoints require a valid Bearer token** from your session management system.
+**ALL API endpoints require a valid Session Token** from your session management system.
+
+### Header Format
+```http
+X-Session-Token: <your_session_token>
+```
 
 ### How It Works:
-1. User logs in through your auth system
-2. Backend creates a session in `user_sessions` collection (MongoDB `xelta` database)
-3. Frontend receives a `sessionToken`
-4. This token is sent with **every API request** in the `Authorization` header
-5. Backend auto-extracts `user_id` from the session (no need to send it manually!)
+1. User logs in through your auth system.
+2. Backend creates a session in `user_sessions` collection.
+3. Frontend receives a `sessionToken`.
+4. This token is sent with **every API request** in the `X-Session-Token` header.
+5. Backend auto-extracts `user_id` from the session.
+
+---
+
+## 🚦 Rate Limiting
+
+The API implements rate limiting to ensure stability. If you exceed the limits, you will receive a `429 Too Many Requests` response.
+
+| Endpoint Type | Default Limit | Example |
+| :--- | :--- | :--- |
+| **Generation (Expensive)** | 5-10 / minute | Story, Script, Image Generation |
+| **Standard Operations** | 60 / minute | Health checks, status polling |
+| **Lightweight** | 100 / minute | Fetching lists, simple GETs |
+
+**Handling 429 Errors:**
+Your client should handle `429` status codes by waiting briefly before retrying (exponential backoff recommended).
+
+---
+
+## 💰 Credit System & Costs
+
+The system tracks usage via the `xelta` database. Credits are deducted **only upon successful generation**.
+
+### 💸 Cost Table
+| Service | Cost | Deduction Type | Notes |
+| :--- | :--- | :--- | :--- |
+| **Story Generation** | 40 | Single | Deducted after story completes. |
+| **Story Refinement** | 40 | Single | Deducted after edit (by prompt) completes. |
+| **Script Generation** | 40 | Single | Deducted after script completes. |
+| **Script Refinement** | 40 | Single | Deducted after edit (by prompt) completes. |
+| **Character Generation** | 1000 | Per Item | Batch check done before start. Deducted per character. |
+| **Panel Generation** | 1000 | Per Item | Batch check done before start. Deducted per panel success. |
+
+### 🔄 Credit Implementation Flow
+1. **Pre-Check (Middleware)**: Every generation endpoint uses `@require_credits(amount)`. If the current balance is lower than the cost, the API immediately returns `402 Payment Required`.
+2. **Execution**: The AI generation logic runs (can take 10-60s).
+3. **Deduction (Atomic)**: If (and only if) the generation is successful, the backend calls `deduct_credits_and_log`. This deducts the credits and creates an audit record in `credit_transactions`.
+
+---
 
 ---
 
@@ -99,25 +142,12 @@ export interface CreditTransaction {
   amount: number;
   type: 'USAGE' | 'REFUND' | 'PURCHASE'; 
   service: string;
-  balanceBefore: number;
-  balanceAfter: number;
+  balance: number;
+  description: string;
   createdAt: string;
-  referenceId?: string;
+  resourceId?: string;
 }
 ```
-
----
-
-## 💰 Credit System & Costs
-
-The system tracks usage via the `xelta` database. Credits are deducted **only upon successful generation**.
-
-| Service | Cost | Deduction Type | Notes |
-| :--- | :--- | :--- | :--- |
-| **Story Generation** | 40 | Single | Deducted after story completes. |
-| **Script Generation** | 40 | Single | Deducted after script completes. |
-| **Character Generation** | 1000 | Per Item | Batch check done before start. Deducted per character success. |
-| **Panel Generation** | 1000 | Per Item | Batch check done before start. Deducted per panel success. |
 
 ---
 
@@ -131,16 +161,16 @@ import EventEmitter from 'eventemitter3';
 const BASE_URL = 'https://comicflow.xelta.ai/api/v1';
 
 export class ComicApiService {
-  private bearerToken: string;
+  private sessionToken: string;
 
-  constructor(bearerToken: string) {
-    this.bearerToken = bearerToken;
+  constructor(sessionToken: string) {
+    this.sessionToken = sessionToken;
   }
 
   private get authHeaders(): HeadersInit {
     return {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${this.bearerToken}`,
+      'X-Session-Token': this.sessionToken,
     };
   }
 
@@ -156,7 +186,7 @@ export class ComicApiService {
       body: JSON.stringify({ concept }),
     });
 
-    if (!response.ok) throw new Error(`Failed to create project: ${response.statusText}`);
+    if (!response.ok) this.handleError(response);
     const data = await response.json();
     return data.project_id;
   }
@@ -166,7 +196,7 @@ export class ComicApiService {
     const response = await fetch(`${BASE_URL}/project/${projectId}`, {
       headers: this.authHeaders,
     });
-    if (!response.ok) throw new Error('Project not found');
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
@@ -199,15 +229,17 @@ export class ComicApiService {
       headers: this.authHeaders,
       body: JSON.stringify({ prompt, current_story: currentStory }),
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
   // Approve Story
   async approveStory(projectId: string): Promise<void> {
-    await fetch(`${BASE_URL}/story/approve/${projectId}`, {
+    const response = await fetch(`${BASE_URL}/story/approve/${projectId}`, {
       method: 'POST',
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
   }
 
   // ==========================================
@@ -239,6 +271,7 @@ export class ComicApiService {
       headers: this.authHeaders,
       body: JSON.stringify({ prompt }),
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
@@ -249,6 +282,7 @@ export class ComicApiService {
       headers: this.authHeaders,
       body: JSON.stringify({ script }),
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
@@ -259,15 +293,17 @@ export class ComicApiService {
       headers: this.authHeaders,
       body: JSON.stringify({ panel_count: count }),
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
   // Approve Script
   async approveScript(projectId: string): Promise<void> {
-    await fetch(`${BASE_URL}/script/approve/${projectId}`, {
+    const response = await fetch(`${BASE_URL}/script/approve/${projectId}`, {
       method: 'POST',
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
   }
 
   // ==========================================
@@ -280,6 +316,7 @@ export class ComicApiService {
       method: 'POST',
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
     const data = await response.json();
     return data.characters;
   }
@@ -306,11 +343,12 @@ export class ComicApiService {
 
   // Regenerate Single Character (Async)
   async regenerateCharacter(projectId: string, characterId: string, prompt?: string): Promise<void> {
-    await fetch(`${BASE_URL}/characters/regenerate/${projectId}/${characterId}`, {
+    const response = await fetch(`${BASE_URL}/characters/regenerate/${projectId}/${characterId}`, {
       method: 'POST',
       headers: this.authHeaders,
       body: JSON.stringify({ prompt }), // Optional custom prompt
     });
+    if (!response.ok) this.handleError(response);
   }
 
   // Poll Character Status
@@ -318,15 +356,17 @@ export class ComicApiService {
     const response = await fetch(`${BASE_URL}/characters/status/${projectId}/${characterId}`, {
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
   // Approve Characters
   async approveCharacters(projectId: string): Promise<void> {
-    await fetch(`${BASE_URL}/characters/approve/${projectId}`, {
+    const response = await fetch(`${BASE_URL}/characters/approve/${projectId}`, {
       method: 'POST',
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
   }
 
   // ==========================================
@@ -355,11 +395,12 @@ export class ComicApiService {
 
   // Regenerate Single Panel (Async)
   async regeneratePanel(projectId: string, panelId: string, prompt: string): Promise<void> {
-    await fetch(`${BASE_URL}/panels/edit/${projectId}/${panelId}`, {
+    const response = await fetch(`${BASE_URL}/panels/edit/${projectId}/${panelId}`, {
       method: 'POST',
       headers: this.authHeaders,
       body: JSON.stringify({ prompt }),
     });
+    if (!response.ok) this.handleError(response);
   }
 
   // ==========================================
@@ -368,10 +409,11 @@ export class ComicApiService {
 
   // Generate PDF Asynchronously
   async generatePdfAsync(projectId: string): Promise<void> {
-    await fetch(`${BASE_URL}/pdf/generate-async/${projectId}`, {
+    const response = await fetch(`${BASE_URL}/pdf/generate-async/${projectId}`, {
       method: 'POST',
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
   }
 
   // Poll PDF Status
@@ -379,6 +421,7 @@ export class ComicApiService {
     const response = await fetch(`${BASE_URL}/pdf/status/${projectId}`, {
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
@@ -390,6 +433,7 @@ export class ComicApiService {
     const response = await fetch(`${BASE_URL}/credits/balance`, {
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
@@ -397,12 +441,28 @@ export class ComicApiService {
     const response = await fetch(`${BASE_URL}/credits/history`, {
       headers: this.authHeaders,
     });
+    if (!response.ok) this.handleError(response);
     return response.json();
   }
 
   // ==========================================
-  // Utility: SSE Helper
+  // Utility: SSE Helper & Error Handling
   // ==========================================
+
+  private async handleError(response: Response) {
+    if (response.status === 402) {
+      throw new Error('402: Insufficient credits');
+    }
+    if (response.status === 401) {
+       throw new Error('401: Unauthorized - Invalid Session');
+    }
+    if (response.status === 429) {
+       throw new Error('429: Too Many Requests - Please try again later');
+    }
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error || response.statusText);
+  }
+
   private setupEventSource(
     url: string,
     onMessage: (data: any) => void,
@@ -410,7 +470,7 @@ export class ComicApiService {
   ): () => void {
     const EventSource = require('eventsource');
     const eventSource = new EventSource(url, {
-      headers: { 'Authorization': `Bearer ${this.bearerToken}` },
+      headers: { 'X-Session-Token': this.sessionToken },
     });
 
     eventSource.onmessage = (event: MessageEvent) => {
@@ -441,18 +501,25 @@ export class ComicApiService {
 
 ## 🚨 Error Handling Strategy
 
-The API returns standard HTTP codes. You should handle specifically `402` for credits.
+The API returns standard HTTP codes.
 
 ```typescript
 try {
   await api.createProject(concept);
 } catch (error) {
-  if (error.message.includes('402') || error.status === 402) {
-    // 🔴 INSUFFICIENT CREDITS
-    showCreditTopUpModal(); 
+  if (error.message.includes('402')) {
+    // 🔴 INSUFFICIENT CREDITS (Payment Required)
+    // The cost of the action exceeds the user's current balance.
+    showCreditTopUpModal({
+      required: error.required,
+      available: error.available
+    }); 
   } else if (error.message.includes('401')) {
     // 🔴 AUTH FAILED
     redirectToLogin();
+  } else if (error.message.includes('429')) {
+    // 🔴 RATE LIMIT
+    showRateLimitWarning("Slow down! You are sending too many requests.");
   } else {
     // 🔴 GENERAL ERROR
     toast.error(error.message);
@@ -460,7 +527,20 @@ try {
 }
 ```
 
+### 📊 Credit Transaction Object
+When fetching history (`/credits/history`), you receive objects with this schema:
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `amount` | `number` | **Negative** for usage (e.g., `-40`), Positive for top-ups. |
+| `balance` | `number` | The snapshot of the balance **after** this transaction. |
+| `description` | `string` | Human-readable log (e.g., "Used 40 credits for Story Refinement"). |
+| `resourceId` | `string` | The ID of the project, character, or panel related to this charge. |
+| `type` | `string` | Always "USAGE" for AI generation charges. |
+
+---
+
 ---
 
 **Developed by Antigravity AI Team** 🚀
-**Last Updated:** Jan 03, 2026
+**Last Updated:** Jan 08, 2026

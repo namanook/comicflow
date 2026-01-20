@@ -39,6 +39,7 @@ class Config:
     COST_STORY: int = int(os.getenv("COST_STORY", "40"))
     COST_SCRIPT: int = int(os.getenv("COST_SCRIPT", "40"))
     COST_IMAGE: int = int(os.getenv("COST_IMAGE", "1000"))
+    CREDIT_SERVICE_BASE_URL: Optional[str] = os.getenv("CREDIT_SERVICE_BASE_URL")
 
     @staticmethod
     def validate() -> bool:

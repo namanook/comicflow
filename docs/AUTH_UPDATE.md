@@ -15,10 +15,6 @@ X-Session-Token: sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
 
 **This is the PREFERRED method for Flutter/Mobile apps.**
 
-### **Option 2: Authorization Bearer (Alternative)**
-```
-Authorization: Bearer sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
-```
 
 **This method is available for Postman, API testing, and other clients.**
 

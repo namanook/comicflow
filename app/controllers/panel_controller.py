@@ -15,9 +15,24 @@ class PanelController:
     def generate_all_panels(self, project_id: str, user_id: str = None) -> Dict[str, Any]:
         """Generate ALL panels asynchronously using threading"""
         import threading
+        from concurrent.futures import ThreadPoolExecutor, as_completed
         
         project = self.mongo.get_project(project_id)
         script = project.get("script", [])
+        
+        # 1. Validation & Upfront Credit Check
+        if not script:
+             return {"error": "Script is empty"}
+
+        if user_id and Config.ENABLE_CREDIT_SYSTEM:
+            total_cost = len(script) * Config.COST_IMAGE
+            if not credits.check_credits(user_id, total_cost):
+                return {
+                    "error": f"Insufficient credits. Need {total_cost} credits for {len(script)} panels.",
+                    "required": total_cost,
+                    "status": "error"
+                }
+            print(f"DEBUG: Panel Credit Check Passed. Cost: {total_cost}")
         
         # Create placeholder panels with "generating" status
         panels = []
@@ -72,33 +87,74 @@ class PanelController:
         target_defs = [p for p in script if str(p.get("panel_id")) in panel_ids]
         print(f"DEBUG: Found {len(target_defs)} matching panel definitions in script.")
         
+        if not target_defs:
+            return {"error": "No matching panels found", "project_id": project_id}
+
+        # 1. Upfront Credit Check
+        # Filter out already existing/complete panels if we don't want to re-charge?
+        # Assuming regeneration always charges.
+        total_cost = len(target_defs) * Config.COST_IMAGE
+        if user_id and Config.ENABLE_CREDIT_SYSTEM:
+            if not credits.check_credits(user_id, total_cost):
+                return {
+                    "error": f"Insufficient credits. Need {total_cost} credits.",
+                    "required": total_cost
+                }
+        
         generated_panels = []
         
-        for panel_def in target_defs:
-            panel_id = panel_def["panel_id"]
-            
-            # Check if already generated
-            existing = next((p for p in existing_panels if p["panel_id"] == panel_id), None)
-            if existing:
-                generated_panels.append(existing)
-                continue
-                
-            # Create prompt
+        # 2. Parallel Generation
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        
+        # We need a helper for page generation that returns result
+        def generate_single_page_panel(panel_def):
+            p_id = panel_def["panel_id"]
+            # Check existing? (Skipping for now as per logic, or maybe overwrite?)
+            # Logic says: if existing, append.
+            existing = next((p for p in existing_panels if p["panel_id"] == p_id), None)
+            if existing: # If logic is to skip existing
+                return existing
+
             comprehensive_prompt = self._create_comprehensive_panel_prompt(panel_def, script, project.get("characters", []))
+            img_bytes = self.byteplus.generate_panel_image(p_id, comprehensive_prompt)
+            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=p_id)
             
-            # Generate Image
-            img_bytes = self.byteplus.generate_panel_image(panel_id, comprehensive_prompt)
-            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=panel_id)
-            
+            # Deduct Credits
+            if user_id and Config.ENABLE_CREDIT_SYSTEM:
+                try:
+                    credits.deduct_credits_and_log(
+                        user_id=user_id,
+                        amount=Config.COST_IMAGE,
+                        service="Panel Generation (Page)",
+                        reference_id=f"{project_id}_{p_id}",
+                        metadata={"panel_id": p_id}
+                    )
+                except Exception as e:
+                    print(f"Warning: Credit deduction failed for {p_id}: {e}")
+
             new_panel = ComicPanelImage(
-                panel_id=panel_id,
+                panel_id=p_id,
                 image_url=image_url,
                 thumb_url=thumb_url,
                 prompt=comprehensive_prompt
             )
-            generated_panels.append(new_panel.__dict__)
-            existing_panels.append(new_panel.__dict__)
+            return new_panel.__dict__
+
+        # Execute in parallel
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            future_to_panel = {executor.submit(generate_single_page_panel, p_def): p_def for p_def in target_defs}
             
+            for future in as_completed(future_to_panel):
+                try:
+                    res = future.result()
+                    generated_panels.append(res)
+                    # Update existing_panels list to include new result
+                    # Remove old if exists
+                    existing_panels = [p for p in existing_panels if p["panel_id"] != res["panel_id"]]
+                    existing_panels.append(res)
+                except Exception as exc:
+                    print(f"Page panel gen failed: {exc}")
+
         # Update project with new list of panels
         self.mongo.update_project(project_id, {"panels": existing_panels})
         

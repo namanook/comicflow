@@ -9,7 +9,7 @@ from app.controllers.character_controller import CharacterController
 from app.controllers.page_controller import PageController
 from app.controllers.panel_controller import PanelController
 from app.controllers.script_controller import ScriptController
-from app.middleware.auth import require_auth
+from app.middleware.jwt_auth import require_jwt_auth
 from app.middleware.credits import require_credits
 from app.services.credit_service import credits
 from app.services.mongo_service import MongoService
@@ -26,7 +26,7 @@ page_ctrl = PageController()
 mongo = MongoService()
 
 @api_bp.route("/credits/balance", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_balance():
     balance = credits.get_user_credits(g.user_id)
     return jsonify({
@@ -35,22 +35,14 @@ def get_balance():
     })
 
 @api_bp.route("/credits/history", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_credit_history():
-    from app.middleware.auth import get_auth_db
-    db = get_auth_db()
-    transactions = list(db.credit_transactions.find({"userId": ObjectId(g.user_id)}).sort("createdAt", -1).limit(50))
-    for tx in transactions:
-        tx["_id"] = str(tx["_id"])
-        tx["userId"] = str(tx["userId"])
-        if "resourceId" in tx: tx["resourceId"] = str(tx["resourceId"])
-        # Backward compatibility for old records
-        if "referenceId" in tx: tx["referenceId"] = str(tx["referenceId"])
-    
-    return jsonify(transactions)
+    # External credit system does not currently support history via this API
+    # returning empty list to maintain contract
+    return jsonify([])
 
 @api_bp.route("/chat/<project_id>", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_chat(project_id):
     messages = mongo.get_chat(project_id)
     for m in messages:
@@ -59,7 +51,7 @@ def get_chat(project_id):
     return jsonify(messages)
 
 @api_bp.route("/project", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def create_project():
     data = request.get_json()
     user_id = g.user_id # Automatically extracted from Auth token
@@ -71,7 +63,7 @@ def create_project():
 
 
 @api_bp.route("/project/<project_id>", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_project(project_id):
     """Get project by ID - allows frontend to resume after refresh"""
     project = mongo.get_project(project_id)
@@ -86,7 +78,7 @@ def get_project(project_id):
 
 # Story endpoints
 @api_bp.route("/story/generate/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("5/minute")
 @require_credits(Config.COST_STORY)
 def generate_story(project_id):
@@ -109,7 +101,7 @@ def generate_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/story/update/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def update_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -119,7 +111,7 @@ def update_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/story/approve/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def approve_story(project_id):
     from app.controllers.story_controller import StoryController
     story_ctrl = StoryController()
@@ -127,7 +119,7 @@ def approve_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/story/edit/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("5/minute")
 @require_credits(Config.COST_STORY)
 def edit_story(project_id):
@@ -154,7 +146,7 @@ def edit_story(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/generate/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("5/minute")
 @require_credits(Config.COST_SCRIPT)
 def generate_script(project_id):
@@ -175,13 +167,13 @@ def generate_script(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/approve/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def approve_script(project_id):
     result = script_ctrl.approve_script(project_id)
     return jsonify(result)
 
 @api_bp.route("/script/update/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def update_script(project_id):
     data = request.get_json()
     script = data.get("script", [])
@@ -189,7 +181,7 @@ def update_script(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/edit/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("5/minute")
 @require_credits(Config.COST_SCRIPT)
 def edit_script(project_id):
@@ -213,7 +205,7 @@ def edit_script(project_id):
     return jsonify(result)
 
 @api_bp.route("/script/increase-panels/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def increase_panels(project_id):
     from app.controllers.panel_count_controller import PanelCountController
     panel_count_ctrl = PanelCountController()
@@ -223,20 +215,20 @@ def increase_panels(project_id):
     return jsonify(result)
 
 @api_bp.route("/characters/generate/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("5/minute")
 def generate_characters(project_id):
     result = char_ctrl.generate_characters_from_script(project_id, user_id=g.user_id)
     return jsonify(result)
 
 @api_bp.route("/characters/extract/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def extract_characters(project_id):
     result = char_ctrl.extract_and_create_placeholders(project_id)
     return jsonify(result)
 
 @api_bp.route("/characters/generate-single/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("10/minute")
 @require_credits(Config.COST_IMAGE)
 def generate_single_character(project_id):
@@ -247,7 +239,7 @@ def generate_single_character(project_id):
     return jsonify(result)
 
 @api_bp.route("/characters/<project_id>/<character_id>", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_character_details(project_id, character_id):
     """Get character with editable attributes"""
     project = mongo.get_project(project_id)
@@ -286,7 +278,7 @@ def get_character_details(project_id, character_id):
     })
 
 @api_bp.route("/characters/regenerate/<project_id>/<character_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("10/minute")
 @require_credits(Config.COST_IMAGE)
 def regenerate_character(project_id, character_id):
@@ -302,19 +294,19 @@ def regenerate_character(project_id, character_id):
     return jsonify(result)
 
 @api_bp.route("/characters/status/<project_id>/<character_id>", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_character_status(project_id, character_id):
     result = char_ctrl.get_character_status(project_id, character_id)
     return jsonify(result)
 
 @api_bp.route("/characters/approve/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def approve_characters(project_id):
     result = char_ctrl.approve_characters(project_id)
     return jsonify(result)
 
 @api_bp.route("/panels/generate/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("5/minute")
 def generate_panels(project_id):
     # 1. Get project to count panels
@@ -341,7 +333,7 @@ def generate_panels(project_id):
     return jsonify(result)
 
 @api_bp.route("/panels/edit/<project_id>/<panel_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 @limiter.limit("10/minute")
 @require_credits(Config.COST_IMAGE)
 def edit_panel(project_id, panel_id):
@@ -352,28 +344,28 @@ def edit_panel(project_id, panel_id):
     return jsonify(result)
 
 @api_bp.route("/pdf/generate/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def generate_pdf(project_id):
     """Synchronous PDF generation (backward compatible, may timeout on large comics)"""
     result = page_ctrl.layout_and_stitch(project_id)
     return jsonify(result)
 
 @api_bp.route("/pdf/generate-async/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def generate_pdf_async(project_id):
     """Async PDF generation - returns immediately, use /pdf/status to check progress"""
     result = page_ctrl.generate_pdf_async(project_id)
     return jsonify(result)
 
 @api_bp.route("/pdf/status/<project_id>", methods=["GET"])
-@require_auth
+@require_jwt_auth
 def get_pdf_status(project_id):
     """Check PDF generation status"""
     result = page_ctrl.get_pdf_status(project_id)
     return jsonify(result)
 
 @api_bp.route("/pages/stitch/<project_id>", methods=["POST"])
-@require_auth
+@require_jwt_auth
 def stitch_pages(project_id):
     result = page_ctrl.layout_and_stitch(project_id)
     return jsonify(result)
