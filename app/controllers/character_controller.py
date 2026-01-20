@@ -9,6 +9,7 @@ from app.services.byteplus_service import BytePlusService
 from app.services.credit_service import credits
 from app.services.mongo_service import MongoService
 from app.services.s3_service import S3Service
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 logger = logging.getLogger("comic_flow.character_controller")
 
@@ -45,16 +46,76 @@ class CharacterController:
 
         script = project.get("script", [])
         unique_chars = self._extract_unique_characters(script)
+        
+        if not unique_chars:
+            return {"project_id": project_id, "characters": []}
 
-        logger.info("Unique characters to generate: %s", unique_chars)
+        # 1. Upfront Credit Check
+        total_cost = len(unique_chars) * Config.COST_IMAGE
+        if user_id and Config.ENABLE_CREDIT_SYSTEM:
+            if not credits.check_credits(user_id, total_cost):
+                return {
+                    "error": f"Insufficient credits. Need {total_cost} credits for {len(unique_chars)} characters.",
+                    "required": total_cost
+                }
+            logger.info("Credit check passed. Proceeding with async generation (Cost: %s)", total_cost)
+
+        # 2. Set Status & Placeholders (Optional: create placeholders if UI needs them)
+        # For now, just setting status
+        self.mongo.update_project(project_id, {"status": "generating_characters"})
+
+        # 3. Start Background Thread
+        import threading
+        thread = threading.Thread(
+            target=self._generate_characters_background_task,
+            args=(project_id, unique_chars, user_id)
+        )
+        thread.start()
+
+        return {
+            "project_id": project_id,
+            "status": "generating",
+            "message": f"Started generating {len(unique_chars)} characters in background",
+            "characters_count": len(unique_chars)
+        }
+
+    def _generate_characters_background_task(self, project_id: str, unique_chars: List[str], user_id: str):
+        """Background task for parallel character generation."""
+        logger.info("Starting background character generation for %s", project_id)
         characters: List[Dict[str, Any]] = []
+        
+        # Re-instantiate services for thread safety if needed (though they seem stateless/singleton)
+        # Using self.s3, self.byteplus is usually fine if client is thread-safe OR if we create new ones.
+        # Let's use self since they are initialized in __init__
+        
+        try:
+            with ThreadPoolExecutor(max_workers=5) as executor:
+                # Create a future for each character
+                future_to_char = {
+                    executor.submit(self._generate_single_character, project_id, name, user_id): name
+                    for name in unique_chars
+                }
+                
+                for future in as_completed(future_to_char):
+                    name = future_to_char[future]
+                    try:
+                        char_data = future.result()
+                        characters.append(char_data)
+                    except Exception as exc:
+                        logger.error("Character generation failed for %s: %s", name, exc)
+                        # Handle partial failure? Append a placeholder error char?
+                        # For now, we skip.
 
-        for name in unique_chars:
-            char_data = self._generate_single_character(project_id, name, user_id)
-            characters.append(char_data)
-
-        self._save_characters_to_project(project_id, characters)
-        return {"project_id": project_id, "characters": characters}
+            self._save_characters_to_project(project_id, characters)
+            logger.info("Background character generation complete for %s", project_id)
+            
+        except Exception as e:
+            logger.error("Fatal error in background character generation: %s", e)
+            # Update project status to error
+            self.mongo.update_project(project_id, {
+                "status": "error",
+                "error": f"Character generation failed: {str(e)}"
+            })
 
     def _extract_unique_characters(self, script: List[Dict]) -> List[str]:
         """Extract unique character names from script."""

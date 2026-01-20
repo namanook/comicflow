@@ -37,7 +37,7 @@ logs/
 .pytest_cache/
 .coverage
 htmlcov/
-test_auth.py
+
 test_*.py
 !tests/
 

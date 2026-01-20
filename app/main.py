@@ -75,10 +75,10 @@ def create_app() -> Flask:
         return response
 
     # Import auth after app creation to avoid circular imports
-    from app.middleware.auth import require_auth
+    from app.middleware.jwt_auth import require_jwt_auth
 
     @application.route("/")
-    @require_auth
+    @require_jwt_auth
     def root() -> Tuple[Dict[str, Any], int]:
         """API info endpoint for developers."""
         return {
@@ -98,13 +98,13 @@ def create_app() -> Flask:
         }, 200
 
     @application.route('/health')
-    @require_auth
+    @require_jwt_auth
     def health() -> Tuple[Dict[str, str], int]:
         """Health check endpoint for load balancers."""
         return {"status": "healthy", "service": "comic-generator-api"}, 200
 
     @application.route('/api/v1/docs')
-    @require_auth
+    @require_jwt_auth
     def api_docs() -> Tuple[Dict[str, Any], int]:
         """API documentation endpoint."""
         return _get_api_documentation(), 200
@@ -117,7 +117,7 @@ def _get_api_documentation() -> Dict[str, Any]:
     return {
         "Comic Flow API Documentation": {
             "base_url": "/api/v1",
-            "authentication": "Bearer Token (X-Session-Token header)",
+            "authentication": "JWT Cookie (token cookie)",
             "endpoints": {
                 "POST /project": {
                     "description": "Create new comic project",
