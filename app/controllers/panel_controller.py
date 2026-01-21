@@ -12,7 +12,7 @@ class PanelController:
         self.byteplus = BytePlusService()
         self.s3 = S3Service()
 
-    def generate_all_panels(self, project_id: str, user_id: str = None) -> Dict[str, Any]:
+    def generate_all_panels(self, project_id: str, user_id: str = None, auth_token: Optional[str] = None) -> Dict[str, Any]:
         """Generate ALL panels asynchronously using threading"""
         import threading
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,7 +26,7 @@ class PanelController:
 
         if user_id and Config.ENABLE_CREDIT_SYSTEM:
             total_cost = len(script) * Config.COST_IMAGE
-            if not credits.check_credits(user_id, total_cost):
+            if not credits.check_credits(user_id, total_cost, auth_token=auth_token):
                 return {
                     "error": f"Insufficient credits. Need {total_cost} credits for {len(script)} panels.",
                     "required": total_cost,
@@ -64,7 +64,7 @@ class PanelController:
             panel_id = panel_def["panel_id"]
             thread = threading.Thread(
                 target=self._generate_panel_task,
-                args=(project_id, panel_id, "", user_id)
+                args=(project_id, panel_id, "", user_id, auth_token)
             )
             thread.start()
         
@@ -76,7 +76,7 @@ class PanelController:
             "message": f"Started generating {len(panels)} panels in background"
         }
 
-    def generate_page_panels(self, project_id: str, panel_ids: List[str], page_num: int) -> Dict[str, Any]:
+    def generate_page_panels(self, project_id: str, panel_ids: List[str], page_num: int, user_id: str = None, auth_token: Optional[str] = None) -> Dict[str, Any]:
         """Generate panels for a specific page only"""
         project = self.mongo.get_project(project_id)
         script = project.get("script", [])
@@ -95,7 +95,7 @@ class PanelController:
         # Assuming regeneration always charges.
         total_cost = len(target_defs) * Config.COST_IMAGE
         if user_id and Config.ENABLE_CREDIT_SYSTEM:
-            if not credits.check_credits(user_id, total_cost):
+            if not credits.check_credits(user_id, total_cost, auth_token=auth_token):
                 return {
                     "error": f"Insufficient credits. Need {total_cost} credits.",
                     "required": total_cost
@@ -127,7 +127,8 @@ class PanelController:
                         amount=Config.COST_IMAGE,
                         service="Panel Generation (Page)",
                         reference_id=f"{project_id}_{p_id}",
-                        metadata={"panel_id": p_id}
+                        metadata={"panel_id": p_id},
+                        auth_token=auth_token
                     )
                 except Exception as e:
                     print(f"Warning: Credit deduction failed for {p_id}: {e}")
@@ -196,7 +197,7 @@ class PanelController:
         self.mongo.update_project(project_id, {"panels": existing_panels})
         return {"project_id": project_id, "panels": res_panels}
 
-    def regenerate_panel(self, project_id: str, panel_id: str, custom_prompt: str = "", user_id: str = None) -> Dict[str, Any]:
+    def regenerate_panel(self, project_id: str, panel_id: str, custom_prompt: str = "", user_id: str = None, auth_token: Optional[str] = None) -> Dict[str, Any]:
         """Start async panel generation and return immediately"""
         import threading
         
@@ -219,13 +220,13 @@ class PanelController:
         # 2. Start background thread
         thread = threading.Thread(
             target=self._generate_panel_task,
-            args=(project_id, panel_id, custom_prompt, user_id)
+            args=(project_id, panel_id, custom_prompt, user_id, auth_token)
         )
         thread.start()
         
         return {"status": "generating", "message": "Generation started"}
 
-    def _generate_panel_task(self, project_id: str, panel_id: str, custom_prompt: str, user_id: str = None):
+    def _generate_panel_task(self, project_id: str, panel_id: str, custom_prompt: str, user_id: str = None, auth_token: Optional[str] = None):
         """Background task for generation"""
         try:
             # Create FRESH service instances for thread safety
@@ -277,7 +278,8 @@ class PanelController:
                         amount=Config.COST_IMAGE,
                         service="Panel Generation (Async)",
                         reference_id=f"{project_id}_{panel_id}",
-                        metadata={"panel_id": panel_id}
+                        metadata={"panel_id": panel_id},
+                        auth_token=auth_token
                     )
                     print(f"💰 Credits deducted for panel {panel_id}")
                 except Exception as ce:
