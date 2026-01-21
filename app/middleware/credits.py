@@ -27,15 +27,17 @@ def require_credits(amount: int) -> Callable:
             if not Config.ENABLE_CREDIT_SYSTEM:
                 return func(*args, **kwargs)
 
-            # g.user_id is set by the @require_jwt_auth middleware
+            # g.user_id and g.user_token are set by the @require_jwt_auth middleware
             user_id = getattr(g, 'user_id', None)
+            user_token = getattr(g, 'user_token', None)
+            
             if not user_id:
                 return jsonify({
                     "message": "User context missing.",
                     "success": False
                 }), 500
 
-            balance = credits.get_user_credits(user_id)
+            balance = credits.get_user_credits(user_id, auth_token=user_token)
 
             if balance < amount:
                 return jsonify({

@@ -27,7 +27,7 @@ class CharacterController:
         self.s3 = S3Service()
 
     def generate_characters_from_script(
-        self, project_id: str, user_id: Optional[str] = None
+        self, project_id: str, user_id: Optional[str] = None, auth_token: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate ALL characters from the approved script.
@@ -53,7 +53,7 @@ class CharacterController:
         # 1. Upfront Credit Check
         total_cost = len(unique_chars) * Config.COST_IMAGE
         if user_id and Config.ENABLE_CREDIT_SYSTEM:
-            if not credits.check_credits(user_id, total_cost):
+            if not credits.check_credits(user_id, total_cost, auth_token=auth_token):
                 return {
                     "error": f"Insufficient credits. Need {total_cost} credits for {len(unique_chars)} characters.",
                     "required": total_cost
@@ -68,7 +68,7 @@ class CharacterController:
         import threading
         thread = threading.Thread(
             target=self._generate_characters_background_task,
-            args=(project_id, unique_chars, user_id)
+            args=(project_id, unique_chars, user_id, auth_token)
         )
         thread.start()
 
@@ -79,7 +79,7 @@ class CharacterController:
             "characters_count": len(unique_chars)
         }
 
-    def _generate_characters_background_task(self, project_id: str, unique_chars: List[str], user_id: str):
+    def _generate_characters_background_task(self, project_id: str, unique_chars: List[str], user_id: str, auth_token: Optional[str] = None):
         """Background task for parallel character generation."""
         logger.info("Starting background character generation for %s", project_id)
         characters: List[Dict[str, Any]] = []
@@ -92,7 +92,7 @@ class CharacterController:
             with ThreadPoolExecutor(max_workers=5) as executor:
                 # Create a future for each character
                 future_to_char = {
-                    executor.submit(self._generate_single_character, project_id, name, user_id): name
+                    executor.submit(self._generate_single_character, project_id, name, user_id, auth_token): name
                     for name in unique_chars
                 }
                 
@@ -140,7 +140,7 @@ class CharacterController:
         return normalized
 
     def _generate_single_character(
-        self, project_id: str, name: str, user_id: Optional[str]
+        self, project_id: str, name: str, user_id: Optional[str], auth_token: Optional[str] = None
     ) -> Dict[str, Any]:
         """Generate a single character and handle credits."""
         prompt = f"{name} comic book character, full body, clear colors"
@@ -158,11 +158,11 @@ class CharacterController:
             thumb_url=thumb_url
         )
 
-        self._deduct_character_credits(project_id, name, user_id)
+        self._deduct_character_credits(project_id, name, user_id, auth_token=auth_token)
         return char.__dict__
 
     def _deduct_character_credits(
-        self, project_id: str, character_name: str, user_id: Optional[str]
+        self, project_id: str, character_name: str, user_id: Optional[str], auth_token: Optional[str] = None
     ) -> None:
         """Deduct credits for character generation."""
         if not user_id or not Config.ENABLE_CREDIT_SYSTEM:
@@ -174,7 +174,8 @@ class CharacterController:
                 amount=Config.COST_IMAGE,
                 service="Character Generation (Batch)",
                 reference_id=f"{project_id}_{character_name}",
-                metadata={"character_name": character_name}
+                metadata={"character_name": character_name},
+                auth_token=auth_token
             )
         except Exception as err:
             logger.warning("Credit deduction failed for character %s: %s", character_name, err)
@@ -232,7 +233,8 @@ class CharacterController:
         project_id: str,
         character_id: str,
         custom_prompt: Optional[str] = None,
-        user_id: Optional[str] = None
+        user_id: Optional[str] = None,
+        auth_token: Optional[str] = None
     ) -> Dict[str, Any]:
         """Start async generation for a single character."""
         project = self.mongo.get_project(project_id)
@@ -248,7 +250,7 @@ class CharacterController:
 
         thread = threading.Thread(
             target=self._regenerate_character_task,
-            args=(project_id, character_id, custom_prompt, user_id)
+            args=(project_id, character_id, custom_prompt, user_id, auth_token)
         )
         thread.start()
 
@@ -269,12 +271,13 @@ class CharacterController:
         project_id: str,
         character_id: str,
         custom_prompt: Optional[str],
-        user_id: Optional[str] = None
+        user_id: Optional[str] = None,
+        auth_token: Optional[str] = None
     ) -> None:
         """Background task for single character generation/regeneration."""
         try:
             self._execute_character_regeneration(
-                project_id, character_id, custom_prompt, user_id
+                project_id, character_id, custom_prompt, user_id, auth_token
             )
         except Exception as err:
             logger.error("Character gen failed: %s", err)
@@ -285,7 +288,8 @@ class CharacterController:
         project_id: str,
         character_id: str,
         custom_prompt: Optional[str],
-        user_id: Optional[str]
+        user_id: Optional[str],
+        auth_token: Optional[str] = None
     ) -> None:
         """Execute the actual character regeneration."""
         mongo = MongoService()
@@ -325,7 +329,7 @@ class CharacterController:
                 break
 
         mongo.update_project(project_id, {"characters": chars})
-        self._deduct_character_credits(project_id, character_id, user_id)
+        self._deduct_character_credits(project_id, character_id, user_id, auth_token=auth_token)
         logger.info("Character %s complete", character_id)
 
     def _mark_character_error(

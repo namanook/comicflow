@@ -28,7 +28,7 @@ mongo = MongoService()
 @api_bp.route("/credits/balance", methods=["GET"])
 @require_jwt_auth
 def get_balance():
-    balance = credits.get_user_credits(g.user_id)
+    balance = credits.get_user_credits(g.user_id, auth_token=g.user_token)
     return jsonify({
         "credits": balance,
         "user_id": g.user_id
@@ -93,7 +93,8 @@ def generate_story(project_id):
                 user_id=g.user_id,
                 amount=Config.COST_STORY,
                 service="Story Generation",
-                reference_id=project_id
+                reference_id=project_id,
+                auth_token=g.user_token
             )
         except Exception as err:
             logger.warning("Credit deduction failed after success: %s", err)
@@ -138,7 +139,8 @@ def edit_story(project_id):
                 amount=Config.COST_STORY,
                 service="Story Refinement",
                 reference_id=project_id,
-                metadata={"prompt": prompt}
+                metadata={"prompt": prompt},
+                auth_token=g.user_token
             )
         except Exception as err:
             logger.warning("Credit deduction failed after success: %s", err)
@@ -159,7 +161,8 @@ def generate_script(project_id):
                 user_id=g.user_id,
                 amount=Config.COST_SCRIPT,
                 service="Script Generation",
-                reference_id=project_id
+                reference_id=project_id,
+                auth_token=g.user_token
             )
         except Exception as err:
             logger.warning("Credit deduction failed after success: %s", err)
@@ -197,7 +200,8 @@ def edit_script(project_id):
                 amount=Config.COST_SCRIPT,
                 service="Script Refinement",
                 reference_id=project_id,
-                metadata={"prompt": prompt}
+                metadata={"prompt": prompt},
+                auth_token=g.user_token
             )
         except Exception as err:
             logger.warning("Credit deduction failed after success: %s", err)
@@ -218,7 +222,7 @@ def increase_panels(project_id):
 @require_jwt_auth
 @limiter.limit("5/minute")
 def generate_characters(project_id):
-    result = char_ctrl.generate_characters_from_script(project_id, user_id=g.user_id)
+    result = char_ctrl.generate_characters_from_script(project_id, user_id=g.user_id, auth_token=g.user_token)
     return jsonify(result)
 
 @api_bp.route("/characters/extract/<project_id>", methods=["POST"])
@@ -235,7 +239,7 @@ def generate_single_character(project_id):
     data = request.get_json(silent=True) or {}
     char_id = data.get("character_id")
     # Controller now handles success-only deduction internally
-    result = char_ctrl.regenerate_character(project_id, char_id, user_id=g.user_id)
+    result = char_ctrl.regenerate_character(project_id, char_id, user_id=g.user_id, auth_token=g.user_token)
     return jsonify(result)
 
 @api_bp.route("/characters/<project_id>/<character_id>", methods=["GET"])
@@ -290,7 +294,7 @@ def regenerate_character(project_id, character_id):
         custom_prompt = f"{character_id} comic book character, {custom_prompt}"
     
     # Controller now handles success-only deduction internally
-    result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt, user_id=g.user_id)
+    result = char_ctrl.regenerate_character(project_id, character_id, custom_prompt, user_id=g.user_id, auth_token=g.user_token)
     return jsonify(result)
 
 @api_bp.route("/characters/status/<project_id>/<character_id>", methods=["GET"])
@@ -319,17 +323,17 @@ def generate_panels(project_id):
     total_required = panel_count * Config.COST_IMAGE
 
     # 2. Check credits
-    if not credits.check_credits(g.user_id, total_required):
+    if not credits.check_credits(g.user_id, total_required, auth_token=g.user_token):
         return jsonify({
             "error": "Insufficient credits", 
             "required": total_required,
-            "available": credits.get_user_credits(g.user_id),
+            "available": credits.get_user_credits(g.user_id, auth_token=g.user_token),
             "needed_per_panel": Config.COST_IMAGE,
             "panel_count": panel_count
         }), 402
 
     # 3. Start async generation (Deduction will happen per-panel in background)
-    result = panel_ctrl.generate_all_panels(project_id, user_id=g.user_id)
+    result = panel_ctrl.generate_all_panels(project_id, user_id=g.user_id, auth_token=g.user_token)
     return jsonify(result)
 
 @api_bp.route("/panels/edit/<project_id>/<panel_id>", methods=["POST"])
@@ -340,7 +344,7 @@ def edit_panel(project_id, panel_id):
     data = request.get_json()
     prompt = data.get("prompt", "")
     # Controller now handles success-only deduction internally in background
-    result = panel_ctrl.regenerate_panel(project_id, panel_id, prompt, user_id=g.user_id)
+    result = panel_ctrl.regenerate_panel(project_id, panel_id, prompt, user_id=g.user_id, auth_token=g.user_token)
     return jsonify(result)
 
 @api_bp.route("/pdf/generate/<project_id>", methods=["POST"])

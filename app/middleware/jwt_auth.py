@@ -99,6 +99,7 @@ def require_jwt_auth(f: Callable) -> Callable:
             # Step 5: Attach to Flask context
             g.user = user_data
             g.user_id = str(user_id)
+            g.user_token = token  # Store original token for external API calls
             g.auth_method = 'jwt'
             
             logger.info("[JWT_AUTH] ✅ JWT verified, User ID: %s", g.user_id)

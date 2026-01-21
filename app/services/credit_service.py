@@ -18,19 +18,19 @@ REQUEST_TIMEOUT = 10  # seconds
 class CreditService:
     """Service wrapper for credit operations (backward compatibility)."""
     
-    def get_user_credits(self, user_id: str) -> int:
+    def get_user_credits(self, user_id: str, auth_token: Optional[str] = None) -> int:
         """Get user credits (wrapper for get_user_balance)."""
         try:
-            result = get_user_balance(user_id)
+            result = get_user_balance(user_id, auth_token=auth_token)
             return int(result.get("data", {}).get("balance", 0))
         except Exception:
             return 0 # Return 0 on error so check fails gracefully
             
-    def check_credits(self, user_id: str, required_amount: int) -> bool:
+    def check_credits(self, user_id: str, required_amount: int, auth_token: Optional[str] = None) -> bool:
         """Check if user has enough credits."""
         if not Config.ENABLE_CREDIT_SYSTEM:
             return True
-        balance = self.get_user_credits(user_id)
+        balance = self.get_user_credits(user_id, auth_token=auth_token)
         return balance >= required_amount
         
     def deduct_credits_and_log(
@@ -39,14 +39,15 @@ class CreditService:
         amount: int,
         service: str,
         reference_id: str,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
+        auth_token: Optional[str] = None
     ) -> Dict[str, Any]:
         """Deduct credits (wrapper for deduct_credits)."""
         if not Config.ENABLE_CREDIT_SYSTEM:
             return {"status": "disabled"}
             
         desc = f"Used {amount} credits for {service}"
-        result = deduct_credits(user_id, amount, desc, reference_id)
+        result = deduct_credits(user_id, amount, desc, reference_id, auth_token=auth_token)
         
         # Format result to match expected schema
         data = result.get("data", {})
@@ -60,6 +61,7 @@ class CreditService:
 def _make_request_with_retry(
     method: str,
     url: str,
+    token: Optional[str] = None,
     **kwargs
 ) -> requests.Response:
     """
@@ -68,6 +70,7 @@ def _make_request_with_retry(
     Args:
         method: HTTP method (GET, POST, etc.)
         url: Request URL
+        token: Optional JWT token for Authorization header
         **kwargs: Additional request arguments
         
     Returns:
@@ -82,6 +85,13 @@ def _make_request_with_retry(
     headers = kwargs.pop('headers', {})
     if 'User-Agent' not in headers:
         headers['User-Agent'] = 'ComicFlow-API/1.0'
+    
+    # Add Authorization header if token is provided
+    if token:
+        if token.startswith('Bearer '):
+            headers['Authorization'] = token
+        else:
+            headers['Authorization'] = f"Bearer {token}"
     
     for attempt in range(MAX_RETRIES):
         try:
@@ -103,12 +113,13 @@ def _make_request_with_retry(
     raise Exception(f"Request failed after {MAX_RETRIES} attempts: {last_error}")
 
 
-def get_user_balance(user_id: str) -> Dict[str, Any]:
+def get_user_balance(user_id: str, auth_token: Optional[str] = None) -> Dict[str, Any]:
     """
     Get user's current credit balance from external API.
     
     Args:
         user_id: User identifier from JWT
+        auth_token: Optional JWT token if calling outside request context
         
     Returns:
         {
@@ -129,10 +140,16 @@ def get_user_balance(user_id: str) -> Dict[str, Any]:
     
     url = f"{Config.CREDIT_SERVICE_BASE_URL}/api/users/{user_id}/Real-credits"
     
-    logger.info("[CREDIT_SERVICE] Getting balance for user: %s", user_id)
+    token = auth_token
+    if not token:
+        try:
+            from flask import g
+            token = getattr(g, 'user_token', None)
+        except RuntimeError:
+            token = None
     
     try:
-        response = _make_request_with_retry("GET", url)
+        response = _make_request_with_retry("GET", url, token=token)
         
         if response.status_code == 200:
             result = response.json()
@@ -164,7 +181,8 @@ def deduct_credits(
     user_id: str,
     amount: int,
     description: str,
-    resource_id: Optional[str] = None
+    resource_id: Optional[str] = None,
+    auth_token: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Deduct credits from user account via external API.
@@ -174,6 +192,7 @@ def deduct_credits(
         amount: Amount to deduct (Positive integer expected, converted to negative for API)
         description: Transaction description
         resource_id: Optional resource ID for the transaction
+        auth_token: Optional JWT token if calling outside request context
         
     Returns:
         {
@@ -208,11 +227,20 @@ def deduct_credits(
         amount, user_id
     )
     
+    token = auth_token
+    if not token:
+        try:
+            from flask import g
+            token = getattr(g, 'user_token', None)
+        except RuntimeError:
+            token = None
+    
     try:
         response = _make_request_with_retry(
             "POST",
             url,
             json=payload,
+            token=token,
             headers={"Content-Type": "application/json"}
         )
         
