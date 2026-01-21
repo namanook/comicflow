@@ -23,7 +23,8 @@ class CreditService:
         try:
             result = get_user_balance(user_id, auth_token=auth_token)
             return int(result.get("data", {}).get("balance", 0))
-        except Exception:
+        except Exception as e:
+            logger.error(f"Failed to get credits for user {user_id}: {e}")
             return 0 # Return 0 on error so check fails gracefully
             
     def check_credits(self, user_id: str, required_amount: int, auth_token: Optional[str] = None) -> bool:
