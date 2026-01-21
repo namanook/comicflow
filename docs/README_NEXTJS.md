@@ -1,137 +1,93 @@
-# Comic Generation API - Next.js Integration Guide
+# Comic Flow API - Next.js Quick Start (Jan 2026)
 
-This API allows you to build a Comic Generation application. It uses a mix of REST endpoints and Server-Sent Events (SSE) for real-time streaming of AI content.
+This guide provides the minimal code needed to integrate the Comic Flow API into a Next.js / React application.
 
-## Base URL
+## 📦 Authentication (JWT)
+The API uses **Stateless JWT**. In Next.js, you can manage this via `HttpOnly` cookies or local state.
+
 ```javascript
-const API_BASE = "http://localhost:5000/api/v1";
-```
-
-## 1. Project Initialization
-Start a new project with a concept.
-```javascript
-// POST /project
-const startProject = async (userId, concept) => {
-  const res = await fetch(`${API_BASE}/project`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ user_id: userId, concept: concept })
+// Example helper for fetch
+const authFetch = (url, options = {}) => {
+  const token = localStorage.getItem('token');
+  return fetch(url, {
+    ...options,
+    headers: {
+      ...options.headers,
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    }
   });
-  return await res.json(); // Returns { project_id: "..." }
 };
 ```
 
-## 2. Story Generation (Streaming)
-The story is generated via AI streaming. Use `EventSource`.
+---
+
+## 🚀 1. Project Initialization
+**Step**: Send a concept to start.
+**Endpoint**: `POST /api/v1/project`
+*Note: user_id is NOT required in the body!*
 
 ```javascript
-import { useState, useEffect } from 'react';
-
-const useStoryStream = (projectId) => {
-  const [story, setStory] = useState('');
-  const [isComplete, setIsComplete] = useState(false);
-
-  useEffect(() => {
-    if (!projectId) return;
-
-    // Connect to SSE Endpoint
-    const eventSource = new EventSource(`${API_BASE}/stream/story/generate/${projectId}`);
-
-    eventSource.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      
-      if (data.type === 'chunk') {
-        setStory(prev => prev + data.data);
-      } else if (data.type === 'complete') {
-        setStory(data.data); // Final clean text
-        setIsComplete(true);
-        eventSource.close();
-      } else if (data.type === 'error') {
-        console.error("Stream Error", data.data);
-        eventSource.close();
-      }
-    };
-
-    return () => eventSource.close();
-  }, [projectId]);
-
-  return { story, isComplete };
+const createProject = async (concept) => {
+  const res = await authFetch(`/api/v1/project`, {
+    method: 'POST',
+    body: JSON.stringify({ concept })
+  });
+  return await res.json(); // { project_id: "..." }
 };
 ```
 
-### Approve Story
-Once satisfied:
+---
+
+## 🎭 2. Character Generation (Async Background)
+Character generation handles parallel asset creation and asynchronous credit deduction.
+
+**Step 1: Extract**
 ```javascript
-// POST /story/approve/[project_id]
-await fetch(`${API_BASE}/story/approve/${projectId}`, { method: 'POST' });
+await authFetch(`/api/v1/characters/extract/${projectId}`, { method: 'POST' });
 ```
 
-## 3. Script Generation (Streaming)
-Similar to Story, but returns script text chunks. Logic is identical to Story Streaming.
-Endpoint: `${API_BASE}/stream/script/generate/${projectId}`
+**Step 2: Start Generation**
+```javascript
+await authFetch(`/api/v1/characters/generate/${projectId}`, { method: 'POST' });
+// This triggers background workers. Deductions happen as each character completes.
+```
 
-### Parse & Edit Script
-After streaming, you get the full JSON-like script.
-If you need to edit or re-fetch:
-- **Update**: `POST /script/update/${projectId}` body: `{ script: [...] }`
-- **Approve**: `POST /script/approve/${projectId}`
+---
 
-## 4. Character Generation
-You can stream character generation progress (images appearing one by one).
+## 🖼️ 3. Panel Generation (Success-Only)
+Generate the entire comic script into images.
 
 ```javascript
-const useCharacterStream = (projectId) => {
-  const [characters, setCharacters] = useState([]);
-
-  useEffect(() => {
-    const es = new EventSource(`${API_BASE}/stream/characters/generate/${projectId}`);
-    
-    es.onmessage = (e) => {
-      const msg = JSON.parse(e.data);
-      if (msg.type === 'character') {
-         // msg.data contains { character_id, name, image_url ... }
-         setCharacters(prev => [...prev, msg.data]);
-      }
-    };
-    return () => es.close();
-  }, [projectId]);
+const triggerPanels = async (projectId) => {
+  const res = await authFetch(`/api/v1/panels/generate/${projectId}`, {
+    method: 'POST'
+  });
+  // Returns immediately. Frontend should check /project status for completion.
 };
 ```
 
-### Regenerate Character
-To fix a specific character:
-```javascript
-// POST /characters/regenerate/[project_id]/[character_id]
-// Body: { prompt: "Make him wear a red hat" }
-```
+**Credit Logic**:
+- **Cost**: 1000 per panel image.
+- **Pay on Success**: If a generation fails, the user is NOT charged.
 
-## 5. Panel Generation
-We support batch generation (e.g., page by page) to avoid timeouts.
-**Note**: This is a standard POST request, not streaming.
+---
+
+## 💰 4. Credit Balance
+Display the user's current credit balance.
 
 ```javascript
-// POST /panels/generate-page/[project_id]
-const generatePage = async (projectId, panelIds, pageNum) => {
-   const res = await fetch(`${API_BASE}/panels/generate-page/${projectId}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-         panel_ids: panelIds, // Array of strings (from script)
-         page_num: pageNum 
-      })
-   });
-   return await res.json(); // Returns { panels: [ { image_url, ... } ] }
+const getBalance = async () => {
+  const res = await authFetch(`/api/v1/credits/balance`);
+  return await res.json(); // { credits: 5000, user_id: "..." }
 };
 ```
 
-### Regenerate Panel
-```javascript
-// POST /panels/regenerate/[project_id]/[panel_id]
-// Body: { prompt: "Zoom in on face" }
-```
+---
 
-## 6. PDF Export
-```javascript
-// POST /pdf/generate/[project_id]
-// Returns JSON with { pdf_url: "..." }
-```
+## 🚨 Error Handling (402 & 429)
+- **402 Payment Required**: User has insufficient credits. Response includes `required` and `available`.
+- **429 Too Many Requests**: Rate limit hit (5-10 per minute for AI and 60 for API).
+
+---
+**Last Updated**: Jan 21, 2026
