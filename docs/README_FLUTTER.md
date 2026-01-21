@@ -1,145 +1,103 @@
-# Comic Generation API - Flutter Integration Guide
+# Comic Flow API - Flutter Quick Start (Jan 2026)
 
-This guide explains how to consume the Comic Generator API in a Flutter application, focusing on handling Server-Sent Events (SSE) for real-time AI feedback.
+This guide provides the minimal code needed to integrate the Comic Flow API into a Flutter app.
 
-## Dependencies
-Recommended packages:
+## 📦 Dependencies
 ```yaml
 dependencies:
   http: ^1.1.0
-  flutter_client_sse: ^1.1.0 # Or any SSE client logic
-  dio: ^5.4.0 # Optional, but good for POST requests
+  flutter_client_sse: ^1.1.0 # For real-time streaming
+  flutter_secure_storage: ^9.0.0 # To store the JWT
 ```
-
-## Base URL
-```dart
-const String apiBase = "http://localhost:5000/api/v1";
-```
-*Note: For Android Emulator, use `http://10.0.2.2:5000`.*
 
 ---
 
-## 1. Create Project
+## 🔐 1. Authentication
+The API uses **Stateless JWT**. You must include the token in every request.
+
 ```dart
-Future<String> startProject(String userId, String concept) async {
+// Preferred Header format
+Map<String, String> get headers => {
+  'Content-Type': 'application/json',
+  'Authorization': 'Bearer $myStoredJwt',
+};
+```
+
+---
+
+## 🚀 2. Create Project
+**Endpoint**: `POST /api/v1/project`
+*Note: user_id is NOT required in the body!*
+
+```dart
+Future<String> startProject(String concept) async {
   final response = await http.post(
     Uri.parse('$apiBase/project'),
-    headers: {'Content-Type': 'application/json'},
-    body: jsonEncode({'user_id': userId, 'concept': concept}),
+    headers: headers,
+    body: jsonEncode({'concept': concept}),
   );
   
   if (response.statusCode == 201) {
     return jsonDecode(response.body)['project_id'];
   }
-  throw Exception('Failed to start project');
+  throw Exception('Failed: ${response.body}');
 }
 ```
 
 ---
 
-## 2. Story Streaming (SSE)
-Use a Stream to listen to real-time text updates.
+## 🎭 3. Character Generation (Parallel)
+Character generation now runs in background threads to avoid API timeouts.
 
+**Step 1: Extract Placeholders**
 ```dart
-import 'package:flutter_client_sse/flutter_client_sse.dart';
-
-Stream<String> streamStory(String projectId) {
-  // Returns a stream of text chunks
-  return SSEClient.subscribeToSSE(
-    method: SSEMother.GET,
-    url: '$apiBase/stream/story/generate/$projectId',
-    header: {},
-  ).map((SSEModel event) {
-    final data = jsonDecode(event.data ?? '{}');
-    if (data['type'] == 'chunk') {
-      return data['data']; // The text fragment
-    } else if (data['type'] == 'complete') {
-      // Optional: Store full final text
-      return ''; 
-    }
-    return '';
-  });
-}
-
-// Usage in Widget:
-// StreamBuilder<String>(stream: myStoryStream, ...)
-// Note: You need to accumulate the chunks manually in a StringBuffer if you want to display the whole text growing.
+await http.post(Uri.parse('$apiBase/characters/extract/$projectId'), headers: headers);
 ```
 
-**Approval**:
+**Step 2: Generate All (Async)**
 ```dart
-await http.post(Uri.parse('$apiBase/story/approve/$projectId'));
+await http.post(Uri.parse('$apiBase/characters/generate/$projectId'), headers: headers);
+```
+
+**Step 3: Poll Status**
+Listen to the project update or poll:
+```dart
+// GET /api/v1/characters/status/$projectId/$charId
 ```
 
 ---
 
-## 3. Script Streaming
-Similar to Story, connect to:
-`$apiBase/stream/script/generate/$projectId`
+## 🖼️ 4. Panel Generation (Success-Only Credits)
+Generating a whole comic can take time. We use background processing.
 
-The stream events are identical (`type: chunk`).
-At the end (`type: complete`), the backend also sends the parsed `panels` JSON in the data field.
-
----
-
-## 4. Characters
-Stream character generation to show cards popping up one by one.
-
-**Endpoint**: `$apiBase/stream/characters/generate/$projectId`
-
-**Event Structure**:
-- `type`: `character`
-- `data`: 
-  ```json
-  {
-    "character_id": "char_hero",
-    "name": "Hero",
-    "image_url": "http://...",
-    "thumb_url": "http://..."
-  }
-  ```
-
-**Regenerate Character**:
 ```dart
-Future<Character> regenerateChar(String projectId, String charId, String prompt) async {
+Future<void> triggerPanels(String projectId) async {
   final res = await http.post(
-    Uri.parse('$apiBase/characters/regenerate/$projectId/$charId'),
-    body: jsonEncode({'prompt': prompt}),
-    // ...
+    Uri.parse('$apiBase/panels/generate/$projectId'),
+    headers: headers,
   );
-  // Returns updated character object
+  // Returns immediately with {"status": "generating"}
+}
+```
+**Credit Logic**: Credits are deducted **per-panel** as they succeed. If a panel fails, no credit is lost.
+
+---
+
+## 💰 5. Credit Balance
+Check the user's current "bank" balance.
+
+```dart
+Future<int> getBalance() async {
+  final res = await http.get(Uri.parse('$apiBase/credits/balance'), headers: headers);
+  return jsonDecode(res.body)['credits'] as int;
 }
 ```
 
 ---
 
-## 5. Panel Generation (Batch)
-Since image generation is heavy, we generate Page by Page using a standard (non-streaming) POST request.
-
-```dart
-Future<List<Panel>> generatePage(String projectId, List<String> panelIds, int pageNum) async {
-  // Join panel IDs with comma
-  String idsStr = panelIds.join(',');
-  
-  final res = await http.post(
-    Uri.parse('$apiBase/panels/generate-page/$projectId'),
-    headers: {'Content-Type': 'application/json'},
-    body: jsonEncode({
-      'panel_ids': idsStr,
-      'page_num': pageNum
-    }),
-  );
-  
-  // Returns { "panels": [ ... ] }
-}
-```
+## 🌍 Production Endpoint
+- **Base URL**: `https://comic.xelta.ai/api/v1`
+- **Rate Limit**: 5-10 generations per minute.
 
 ---
-
-## 6. PDF Generation
-```dart
-Future<String> generatePdf(String projectId) async {
-   final res = await http.post(Uri.parse('$apiBase/pdf/generate/$projectId'));
-   return jsonDecode(res.body)['pdf_url'];
-}
-```
+**Last Updated**: Jan 21, 2026

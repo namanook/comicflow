@@ -77,19 +77,27 @@ sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
 - ✅ **Use `X-Session-Token` header** - Preferred method (or `Authorization: Bearer` as fallback)
 - ❌ **Don't hardcode tokens** - Always get from auth system
 
-### Header Format Options
+### Global Authentication Headers
+You can provide the JWT token using any of the following methods. The backend will automatically check them in this priority order:
 
-**Option 1: X-Session-Token (Recommended for Frontend)**
+**Method 1: Authorization Header (Standard - Preferred)**
+```http
+Authorization: Bearer <jwt_token>
 ```
-X-Session-Token: sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
+*Also supports raw token: `Authorization: <jwt_token>`*
+
+**Method 2: Cookie (Browser/WebView - Seamless)**
+```http
+Cookie: token=<jwt_token>;
+```
+*Also supports `accessToken`, `jwt`, `authToken` cookie names.*
+
+**Method 3: X-Session-Token (Legacy Compatibility)**
+```http
+X-Session-Token: <jwt_token>
 ```
 
-**Option 2: Authorization Bearer (Alternative)**
-```
-Authorization: Bearer sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
-```
-
-**Both work - backend accepts either format!**
+**All methods are supported!** The backend extracts the `user_id` automatically from the token. Never send `user_id` manually in the request body.
 
 ---
 
@@ -106,8 +114,12 @@ The Comic Flow API uses a **"Pay-per-Success"** credit model. Users are only cha
 | **Panel Image** | 1000 | Deducted per-panel (Async) |
 | **Comic Cover** | 1000 | Deducted after S3 upload |
 
-### 2. Success-Only Deductions
-If an AI generation fails (e.g., content filter hit or network error), **ZERO credits are deducted**. This ensures fair billing for your users.
+### 2. Success-Only Deductions (New System)
+The billing is handled by an external high-reliability service (`pmt.xelta.ai`). 
+- **Immediate deduction**: Story and Script generation are checked and deducted immediately upon success.
+- **Background deduction**: For parallel tasks like **Character** and **Panel** generation, the credits are deducted **per-item** only after the image is successfully generated and uploaded to S3.
+- **No Double Charge**: If a background thread fails, that specific item is not charged. 
+- **Retry Logic**: The credit API includes automatic retry logic (3 attempts) to ensure your users aren't interrupted by network blips.
 
 ### 3. Insufficient Credits (402 Error)
 If a user's balance is lower than the required amount, the API returns:
@@ -403,7 +415,7 @@ class ComicApiService {
   // Helper to build auth headers (using X-Session-Token)
   Map<String, String> get _authHeaders => {
     'Content-Type': 'application/json',
-    'X-Session-Token': bearerToken,  // Frontend uses X-Session-Token
+    'Authorization': 'Bearer $bearerToken',  // Now uses standard Bearer token
   };
 
   // Error handling helper

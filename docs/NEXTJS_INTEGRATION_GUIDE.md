@@ -16,9 +16,20 @@ This comprehensive guide shows how to integrate the **Comic Flow API** (`https:/
 
 **ALL API endpoints require a valid Session Token** from your session management system.
 
-### Header Format
+### Global Authentication Headers
+Next.js apps should use the standard **Authorization** header or **Cookies** for seamless auth.
+
+**Standard Header (Recommended):**
 ```http
-X-Session-Token: <your_session_token>
+Authorization: Bearer <jwt_token>
+```
+
+**Cookies (Best for Server Components):**
+The API automatically looks for a cookie named `token`, `accessToken`, or `jwt`.
+
+**Legacy Header:**
+```http
+X-Session-Token: <jwt_token>
 ```
 
 ### How It Works:
@@ -52,13 +63,17 @@ The system tracks usage via the `xelta` database. Credits are deducted **only up
 ### 💸 Cost Table
 | Service | Cost | Deduction Type | Notes |
 | :--- | :--- | :--- | :--- |
-| **Story Generation** | 40 | Single | Deducted after story completes. |
-| **Story Refinement** | 40 | Single | Deducted after edit (by prompt) completes. |
-| **Script Generation** | 40 | Single | Deducted after script completes. |
-| **Script Refinement** | 40 | Single | Deducted after edit (by prompt) completes. |
-| **Character Generation** | 1000 | Per Item | Batch check done before start. Deducted per character. |
-| **Panel Generation** | 1000 | Per Item | Batch check done before start. Deducted per panel success. |
+| **Story Generation** | 40 | Success | Deducted after story completes. |
+| **Story Refinement** | 40 | Success | Deducted after edit completes. |
+| **Script Generation** | 40 | Success | Deducted after script completes. |
+| **Character Gen** | 1000 | Item Success | Deducted per character *after* success. |
+| **Panel Gen** | 1000 | Item Success | Deducted per panel *after* success. |
 
+### 🔒 Secure Deduction Pipeline
+The credit system is now integrated with an external service (`pmt.xelta.ai`).
+- **Success-Only**: For batch jobs (Characters/Panels), each item is charged only after it's successfully uploaded to S3.
+- **Fail-Safe**: If the credit API is unreachable, the system fails closed (0 credits) to prevent over-usage.
+- **Atomic Log**: Every charge creates a permanent record in the external billing system for user transparency.
 ### 🔄 Credit Implementation Flow
 1. **Pre-Check (Middleware)**: Every generation endpoint uses `@require_credits(amount)`. If the current balance is lower than the cost, the API immediately returns `402 Payment Required`.
 2. **Execution**: The AI generation logic runs (can take 10-60s).
@@ -170,7 +185,7 @@ export class ComicApiService {
   private get authHeaders(): HeadersInit {
     return {
       'Content-Type': 'application/json',
-      'X-Session-Token': this.sessionToken,
+      'Authorization': `Bearer ${this.sessionToken}`,
     };
   }
 
@@ -543,4 +558,4 @@ When fetching history (`/credits/history`), you receive objects with this schema
 ---
 
 **Developed by Antigravity AI Team** 🚀
-**Last Updated:** Jan 08, 2026
+**Last Updated:** Jan 21, 2026 (JWT & External Credit Refit)
