@@ -147,7 +147,9 @@ Local: http://localhost:5000/api/v1
 ```
 
 ### Authentication
-Currently: None (add JWT middleware if needed)
+**JWT Authentication is REQUIRED on ALL endpoints.**
+- Methods: `Authorization: Bearer <token>`, `Authorization: <token>`, `X-Session-Token: <token>`, or `Cookie: token=<token>`.
+- The user's identity (`user_id`) is extracted automatically. Do NOT send it in request bodies.
 
 ### Core Endpoints
 
@@ -155,9 +157,9 @@ Currently: None (add JWT middleware if needed)
 ```http
 POST /api/v1/project
 Content-Type: application/json
+Authorization: Bearer <token>
 
 {
-  "user_id": "string",
   "concept": "A superhero saves the city"
 }
 
@@ -295,25 +297,136 @@ function streamStory(projectId, onUpdate) {
 
 ---
 
+## Credit Service Integration
+
+The system includes a secure integration with an external Credit Service to manage user balances and deduct credits for generation tasks.
+
+### Authentication Flow
+
+The system uses a two-tier authentication strategy:
+
+1.  **Frontend Auth (JWT)**: Users authenticate with the Comic Flow API using a stateless JWT.
+2.  **Internal Service Auth (x-internal-key)**: The Comic Flow Backend authenticates with the Credit Service using a secret internal key.
+
+```mermaid
+sequenceDiagram
+    participant User as Frontend / Postman
+    participant API as Comic Flow Backend
+    participant DB as MongoDB (xelta)
+    participant CS as Credit Service (pmt.xelta.ai)
+
+    User->>API: Request (e.g., POST /project) + JWT Token
+    API->>API: Validate JWT & Extract UserID
+    API->>API: Check if credits enabled (.env)
+    API->>CS: GET /service/users/credit-balance?userId={UserID}
+    Note right of API: Headers: x-internal-key, User-Agent
+    CS-->>API: Return Balance (e.g., 50)
+    
+    alt Sufficient Balance
+        API->>API: Process Generation (Async)
+        API->>CS: POST /service/users/credits-debits (Debit Amount)
+        CS-->>API: Success (New Balance: 10)
+        API-->>User: 201 Created (Success)
+    else Insufficient Balance
+        API-->>User: 402 Payment Required
+    end
+```
+
+### API Specification
+
+#### 1. Internal Authentication (Header)
+
+All internal requests to the credit service must include:
+
+| Header | Value | Notes |
+| :--- | :--- | :--- |
+| `User-Agent` | `internal-credit-client/1.0` | Required for Cloudflare bypass |
+| `x-internal-key` | `YOUR_INTERNAL_KEY` | Must be lowercase header |
+
+#### 2. Get User Credit Balance
+
+**Endpoint:** `GET /service/users/credit-balance`
+
+**Request:**
+```http
+GET https://pmt.xelta.ai/service/users/credit-balance?userId=user_123
+x-internal-key: sk_live_...
+User-Agent: internal-credit-client/1.0
+```
+
+**Response (200 OK):**
+```json
+{
+  "ok": true,
+  "data": {
+    "userId": "user_123",
+    "balance": 20000,
+    "version": 1
+  },
+  "source": "db"
+}
+```
+
+#### 3. Deduct Credits (Debit)
+
+**Endpoint:** `POST /service/users/credits-debits`
+
+**Request Payload:**
+```json
+{
+  "type": "USAGE",
+  "userId": "user_123",
+  "amount": -1000,
+  "resourceType": "image_generation",
+  "resourceId": "project_abc_panel_01"
+}
+```
+*Note: Amount must be **negative** for debit operations.*
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "remainingCredits": 19000,
+  "creditsDeducted": 1000,
+  "transactionId": "tx_abc123"
+}
+```
+
+---
+
 ## Environment Variables
 
-### Required
+### Core System
 ```bash
 MONGO_URI=mongodb+srv://...
-MONGO_DB=comic_gen
+MONGO_DB=xelta
+AUTH_MONGO_DB=xelta
+REDIS_URL=redis://:password@host:port/0
+JWT_SECRET=your_jwt_signing_secret
+JWT_ALGORITHM=HS256
+ALLOWED_ORIGINS=https://xelta.ai,https://tryxelta.com
+```
+
+### Credit Service
+```bash
+ENABLE_CREDIT_SYSTEM=true               # Master switch
+CREDIT_SERVICE_BASE_URL=https://pmt.xelta.ai
+INTERNAL_SERVICE_KEY=sk_live_...        # Key for internal API auth
+COST_STORY=40                           # Cost for 1 story
+COST_SCRIPT=40                          # Cost for 1 script
+COST_IMAGE=1000                         # Cost for 1 image (Character/Panel/Cover)
+```
+
+### Storage & AI
+```bash
 R2_ENDPOINT=https://xxx.r2.cloudflarestorage.com
 R2_ACCESS_KEY=xxx
 R2_SECRET_KEY=xxx
-R2_BUCKET=xxx
+R2_BUCKET=xelta-ai
+R2_PUBLIC_URL=https://media.xelta.ai
 BYTEPLUS_API_KEY=xxx
-BYTEPLUS_MODEL_SCRIPT=xxx
-BYTEPLUS_MODEL_IMAGE=xxx
-```
-
-### Optional
-```bash
-R2_PUBLIC_URL=https://pub-xxx.r2.dev  # For direct image access
-DEBUG=False  # Set to True for development
+DEBUG=False
 ```
 
 ---
