@@ -40,6 +40,7 @@ class Config:
     COST_SCRIPT: int = int(os.getenv("COST_SCRIPT", "40"))
     COST_IMAGE: int = int(os.getenv("COST_IMAGE", "1000"))
     CREDIT_SERVICE_BASE_URL: Optional[str] = os.getenv("CREDIT_SERVICE_BASE_URL")
+    INTERNAL_SERVICE_KEY: Optional[str] = os.getenv("INTERNAL_SERVICE_KEY")
 
     @staticmethod
     def validate() -> bool:
@@ -63,5 +64,15 @@ class Config:
 
         if not Config.BYTEPLUS_API_KEY:
             logger.warning("BytePlus API key not set - using mock AI responses")
+
+        if Config.ENABLE_CREDIT_SYSTEM:
+            credit_vars = [
+                ("CREDIT_SERVICE_BASE_URL", Config.CREDIT_SERVICE_BASE_URL),
+                ("INTERNAL_SERVICE_KEY", Config.INTERNAL_SERVICE_KEY),
+            ]
+            missing_credits = [name for name, val in credit_vars if not val]
+            if missing_credits:
+                logger.error("Credit system enabled but missing required vars: %s", ", ".join(missing_credits))
+                return False
 
         return True

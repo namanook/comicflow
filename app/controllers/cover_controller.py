@@ -165,6 +165,7 @@ class CoverController:
                         user_id=user_id,
                         amount=Config.COST_IMAGE,
                         service="Comic Cover Generation",
+                        resource_type="image_generation",
                         reference_id=project_id,
                         metadata={"prompt": final_prompt}
                     )

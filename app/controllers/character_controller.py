@@ -173,6 +173,7 @@ class CharacterController:
                 user_id=user_id,
                 amount=Config.COST_IMAGE,
                 service="Character Generation (Batch)",
+                resource_type="image_generation",
                 reference_id=f"{project_id}_{character_name}",
                 metadata={"character_name": character_name},
                 auth_token=auth_token

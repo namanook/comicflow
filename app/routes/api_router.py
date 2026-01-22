@@ -93,6 +93,7 @@ def generate_story(project_id):
                 user_id=g.user_id,
                 amount=Config.COST_STORY,
                 service="Story Generation",
+                resource_type="story_generation",
                 reference_id=project_id,
                 auth_token=g.user_token
             )
@@ -138,6 +139,7 @@ def edit_story(project_id):
                 user_id=g.user_id,
                 amount=Config.COST_STORY,
                 service="Story Refinement",
+                resource_type="story_refinement",
                 reference_id=project_id,
                 metadata={"prompt": prompt},
                 auth_token=g.user_token
@@ -161,6 +163,7 @@ def generate_script(project_id):
                 user_id=g.user_id,
                 amount=Config.COST_SCRIPT,
                 service="Script Generation",
+                resource_type="script_generation",
                 reference_id=project_id,
                 auth_token=g.user_token
             )
@@ -199,6 +202,7 @@ def edit_script(project_id):
                 user_id=g.user_id,
                 amount=Config.COST_SCRIPT,
                 service="Script Refinement",
+                resource_type="script_refinement",
                 reference_id=project_id,
                 metadata={"prompt": prompt},
                 auth_token=g.user_token

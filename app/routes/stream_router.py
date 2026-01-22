@@ -8,7 +8,6 @@ from app.config import Config
 from app.middleware.jwt_auth import require_jwt_auth
 from app.middleware.credits import require_credits
 from app.services.credit_service import credits
-from app.services.credit_service import credits
 from app.services.mongo_service import MongoService
 from app.middleware.limiter import limiter
 
@@ -60,6 +59,7 @@ def stream_script_generation(project_id):
                         user_id=g.user_id,
                         amount=Config.COST_SCRIPT,
                         service="Script Generation (Stream)",
+                        resource_type="script_generation",
                         reference_id=project_id
                     )
                 except Exception as ce:
@@ -132,6 +132,7 @@ def stream_character_generation(project_id):
                         user_id=g.user_id,
                         amount=Config.COST_IMAGE,
                         service="Character Generation (Stream)",
+                        resource_type="image_generation",
                         reference_id=f"{project_id}_{name}",
                         metadata={"character_name": name}
                     )
@@ -210,6 +211,7 @@ def stream_panel_generation(project_id):
                         user_id=g.user_id,
                         amount=Config.COST_IMAGE,
                         service="Panel Generation (Stream)",
+                        resource_type="image_generation",
                         reference_id=f"{project_id}_{panel_script['panel_id']}",
                         metadata={"panel_id": panel_script['panel_id']}
                     )
@@ -281,6 +283,7 @@ def stream_story_generation(project_id):
                         user_id=g.user_id,
                         amount=Config.COST_STORY,
                         service="Story Generation (Stream)",
+                        resource_type="story_generation",
                         reference_id=project_id
                     )
                 except Exception as ce:

@@ -42,21 +42,21 @@ def require_jwt_auth(f: Callable) -> Callable:
     """
     @wraps(f)
     def decorated(*args: Any, **kwargs: Any) -> Union[Response, Tuple[Response, int], Any]:
-        # Step 1: Extract JWT from cookie or Authorization header
+        # Step 1: Extract JWT from cookie, Authorization header, or X-Session-Token
         token = request.cookies.get('token')
         
-        # Fallback to Authorization header if no cookie
+        # Fallback to X-Session-Token (preferred for frontend compatibility)
+        if not token:
+            token = request.headers.get('X-Session-Token')
+        
+        # Fallback to Authorization header if still no token
         if not token:
             auth_header = request.headers.get('Authorization')
             if auth_header:
                 if auth_header.startswith('Bearer '):
-                    # Strip "Bearer " prefix (7 characters)
                     token = auth_header[7:]
-                    logger.debug("[JWT_AUTH] ✅ JWT token found in Authorization header (Bearer)")
                 else:
-                    # Raw token fallback
                     token = auth_header
-                    logger.debug("[JWT_AUTH] ✅ JWT token found in Authorization header (Raw)")
         
         if not token:
             logger.warning("[JWT_AUTH] ❌ No JWT token in cookies or Authorization header")

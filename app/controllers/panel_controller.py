@@ -126,6 +126,7 @@ class PanelController:
                         user_id=user_id,
                         amount=Config.COST_IMAGE,
                         service="Panel Generation (Page)",
+                        resource_type="image_generation",
                         reference_id=f"{project_id}_{p_id}",
                         metadata={"panel_id": p_id},
                         auth_token=auth_token
@@ -277,6 +278,7 @@ class PanelController:
                         user_id=user_id,
                         amount=Config.COST_IMAGE,
                         service="Panel Generation (Async)",
+                        resource_type="image_generation",
                         reference_id=f"{project_id}_{panel_id}",
                         metadata={"panel_id": panel_id},
                         auth_token=auth_token
