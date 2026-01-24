@@ -97,11 +97,24 @@ def create_app() -> Flask:
             }
         }, 200
 
+    from app.middleware.internal_auth import require_internal_service
+    
     @application.route('/health')
-    @require_jwt_auth
     def health() -> Tuple[Dict[str, str], int]:
-        """Health check endpoint for load balancers."""
-        return {"status": "healthy", "service": "comic-generator-api"}, 200
+        """Health check endpoint. Sensitive but allows bypass for internal monitoring."""
+        # Check 1: Private Internal Key Bypass (for load balancers)
+        prov_key = request.headers.get('X-Internal-Key')
+        if prov_key and prov_key.strip() == Config.INTERNAL_SERVICE_KEY.strip():
+             return {"status": "healthy", "auth": "internal_key"}, 200
+             
+        # Check 2: Check for JWT without required decorator to avoid auto-401 for local healthcheck probes
+        # but we can return status based on it
+        token = request.headers.get('Authorization') or request.headers.get('X-Session-Token') or request.cookies.get('token')
+        if token:
+            return {"status": "healthy", "auth": "jwt_detected"}, 200
+            
+        # Return 200 for health probe compatibility but label as unauthorized for security visibility
+        return {"status": "healthy", "auth": "none", "warning": "Unauthorized access"}, 200
 
     @application.route('/api/v1/docs')
     @require_jwt_auth

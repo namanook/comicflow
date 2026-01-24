@@ -1,7 +1,9 @@
 """
 JWT Authentication Middleware for Flask.
-Provides decorator for stateless cookie-based JWT authentication.
+Stateless authentication - all user data comes from JWT payload.
+Matches exactly the logic and flow provided in the reference snippet.
 """
+import os
 import logging
 from functools import wraps
 from typing import Callable, Any, Union, Tuple
@@ -9,131 +11,126 @@ from typing import Callable, Any, Union, Tuple
 from flask import request, jsonify, g, Response
 import jwt
 
-from app.models.user import User
+from app.config import Config
 
 logger = logging.getLogger("comic_flow.jwt_auth")
 
-
 def require_jwt_auth(f: Callable) -> Callable:
     """
-    Decorator for stateless JWT authentication via cookies.
+    Decorator for stateless JWT authentication.
     
     Flow:
-    1. Extract JWT from 'token' cookie
-    2. Verify JWT signature
-    3. Extract user data from JWT payload (no DB lookup)
+    1. Extract JWT from Header (Bearer or Raw) or 'token' cookie
+    2. Verify JWT signature (no DB lookup)
+    3. Extract user data from JWT payload
     4. Attach to g.user and g.user_id
-    
-    Note: This is stateless - all user data comes from JWT payload.
-    No database or Redis lookups performed.
-    
-    Args:
-        f: Function to decorate
-        
-    Returns:
-        Decorated function
-        
-    Usage:
-        @require_jwt_auth
-        def protected_route():
-            user_id = g.user_id
-            user_email = g.user['email']
-            ...
     """
     @wraps(f)
     def decorated(*args: Any, **kwargs: Any) -> Union[Response, Tuple[Response, int], Any]:
-        # Step 1: Extract JWT from cookie, Authorization header, or X-Session-Token
-        token = request.cookies.get('token')
+        # Skip auth for OPTIONS (CORS preflight)
+        if request.method == "OPTIONS":
+            return f(*args, **kwargs)
         
-        # Fallback to X-Session-Token (preferred for frontend compatibility)
+        # Step 1: Extract JWT from Header or Cookie
+        auth_header = request.headers.get('Authorization')
+        token = None
+        
+        if auth_header:
+            # Option 1: Bearer Standard
+            if auth_header.startswith("Bearer "):
+                token = auth_header.replace("Bearer ", "", 1)
+                logger.debug("[AUTH] 🔑 Token extracted from Authorization Bearer header")
+            # Option 2: Raw Token Fallback
+            else:
+                token = auth_header
+                logger.debug("[AUTH] 🔑 Token extracted from raw Authorization header")
+        
+        # Option 3: X-Session-Token (Added for frontend compatibility)
         if not token:
             token = request.headers.get('X-Session-Token')
-        
-        # Fallback to Authorization header if still no token
+            if token:
+                logger.debug("[AUTH] 🔑 Token extracted from X-Session-Token header")
+
+        # Option 4: Cookie Fallback
         if not token:
-            auth_header = request.headers.get('Authorization')
-            if auth_header:
-                if auth_header.startswith('Bearer '):
-                    token = auth_header[7:]
-                else:
-                    token = auth_header
+            token = request.cookies.get('token')
+            if token:
+                logger.debug("[AUTH] 🍪 Token extracted from cookies")
         
         if not token:
-            logger.warning("[JWT_AUTH] ❌ No JWT token in cookies or Authorization header")
+            logger.warning("[AUTH] ❌ No JWT token found in headers or cookies")
             return jsonify({
-                'success': False,
-                'message': 'Authentication required. No token provided.'
+                "success": False,
+                "message": "Authentication required. Please provide a token in Authorization header or cookies."
             }), 401
         
+        jwt_secret = os.getenv('JWT_SECRET')
+        jwt_algorithm = os.getenv('JWT_ALGORITHM', 'HS256')
+        
+        if not jwt_secret:
+            logger.error("[AUTH] ❌ JWT_SECRET not configured")
+            return jsonify({
+                "success": False,
+                "message": "Server authentication configuration error."
+            }), 500
+        
         try:
-            # Step 2: Verify JWT and extract payload
-            decoded = User.verify_token(token)
-            logger.info("[JWT_AUTH] ✅ JWT decoded successfully")
+            # Step 2: Verify JWT signature and decode
+            payload = jwt.decode(token, jwt_secret, algorithms=[jwt_algorithm])
+            logger.debug("[AUTH] ✅ JWT decoded successfully")
             
             # Step 3: Extract user ID (support both 'id' and 'userId')
-            user_id = decoded.get('id') or decoded.get('userId')
+            user_id = payload.get('id') or payload.get('userId')
             
             if not user_id:
-                logger.error("[JWT_AUTH] ❌ JWT payload missing user ID")
+                logger.error("[AUTH] ❌ JWT payload missing user ID")
                 return jsonify({
-                    'success': False,
-                    'message': 'Invalid token payload. User ID not found.'
+                    "success": False,
+                    "message": "Invalid token payload. User ID not found."
                 }), 401
-            
-            logger.info("[JWT_AUTH] User ID from JWT: %s", user_id)
             
             # Step 4: Build user data from JWT payload (stateless)
             user_data = {
                 'id': str(user_id),
                 '_id': str(user_id),
                 'userId': str(user_id),
-                'email': decoded.get('email'),
-                'role': decoded.get('role', 'USER'),
-                'userName': decoded.get('userName'),
-                'firstName': decoded.get('firstName'),
-                'lastName': decoded.get('lastName'),
-                'isActive': decoded.get('isActive', True),
-                'emailVerified': decoded.get('emailVerified', False)
+                'email': payload.get('email'),
+                'role': payload.get('role', 'USER'),
+                'userName': payload.get('userName'),
+                'firstName': payload.get('firstName'),
+                'lastName': payload.get('lastName'),
+                'isActive': payload.get('isActive', True),
+                'emailVerified': payload.get('emailVerified', False)
             }
             
-            # Step 5: Attach to Flask context
+            # Attach to Flask context (equivalent of request.state)
             g.user = user_data
             g.user_id = str(user_id)
-            g.user_token = token  # Store original token for external API calls
+            g.user_token = token # Keep token for internal calls
             g.auth_method = 'jwt'
             
-            logger.info("[JWT_AUTH] ✅ JWT verified, User ID: %s", g.user_id)
+            logger.info(f"[AUTH] ✅ JWT verified, User ID: {user_id}")
             
-            # Call the original function
             return f(*args, **kwargs)
             
         except jwt.ExpiredSignatureError:
-            logger.warning("[JWT_AUTH] ❌ JWT token expired")
+            logger.warning("[AUTH] ❌ JWT token expired")
             return jsonify({
-                'success': False,
-                'message': 'Token has expired. Please log in again.'
+                "success": False,
+                "message": "Token has expired. Please log in again."
             }), 401
             
         except jwt.InvalidTokenError as e:
-            logger.warning("[JWT_AUTH] ❌ Invalid JWT token: %s", str(e))
+            logger.warning(f"[AUTH] ❌ Invalid JWT token: {e}")
             return jsonify({
-                'success': False,
-                'message': 'Invalid or expired token.'
+                "success": False,
+                "message": "Invalid or expired token."
             }), 401
-            
-        except ValueError as e:
-            # JWT_SECRET not configured
-            logger.error("[JWT_AUTH] ⚠️ Configuration error: %s", str(e))
-            return jsonify({
-                'success': False,
-                'message': 'Server configuration error.'
-            }), 500
-            
         except Exception as e:
-            logger.error("[JWT_AUTH] ⚠️ Authentication error: %s", str(e))
+            logger.error(f"[AUTH] ⚠️ Authentication error: {str(e)}")
             return jsonify({
-                'success': False,
-                'message': 'Authentication failed.'
+                 "success": False,
+                 "message": "Authentication failed."
             }), 500
-    
+            
     return decorated

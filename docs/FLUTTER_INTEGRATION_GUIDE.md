@@ -101,30 +101,78 @@ X-Session-Token: <jwt_token>
 
 ---
 
-## � Billing & Credit System
+## 💳 Billing & Credit System
 
-The Comic Flow API uses a **"Pay-per-Success"** credit model. Users are only charged when AI content is successfully generated and delivered.
+The Comic Flow API uses a **"Success-Only"** credit model. Users are only charged when AI content is successfully generated and delivered to storage.
 
 ### 1. Credit Costs
-| Operation | Cost (Credits) | Deduction Logic |
-|-----------|----------------|----------------|
-| **Story Generation** | 40 | Deducted on success |
-| **Script Generation** | 40 | Deducted on success |
-| **Character Image** | 1000 | Deducted after S3 upload |
-| **Panel Image** | 1000 | Deducted per-panel (Async) |
-| **Comic Cover** | 1000 | Deducted after S3 upload |
+| Operation | Cost (Credits) | Deduction Logic | Resource Type |
+|-----------|----------------|----------------|---------------|
+| **Story Generation** | 40 | Deducted on success | `story_generation` |
+| **Story Refinement** | 40 | Deducted on success | `story_refinement` |
+| **Script Generation** | 40 | Deducted on success | `script_generation` |
+| **Script Refinement** | 40 | Deducted on success | `script_refinement` |
+| **Character Image** | 1000 | Deducted after S3 upload | `image_generation` |
+| **Panel Image** | 1000 | Deducted per-panel (Async) | `image_generation` |
+| **Comic Cover** | 1000 | Deducted after S3 upload | `image_generation` |
 
-### 2. Success-Only Deductions (New System)
-The billing is handled by an external high-reliability service (`pmt.xelta.ai`). 
-- **Immediate deduction**: Story and Script generation are checked and deducted immediately upon success.
-- **Background deduction**: For parallel tasks like **Character** and **Panel** generation, the credits are deducted **per-item** only after the image is successfully generated and uploaded to S3.
-- **No Double Charge**: If a background thread fails, that specific item is not charged. 
-- **Retry Logic**: The credit API includes automatic retry logic (3 attempts) to ensure your users aren't interrupted by network blips.
+### 2. Authentication Flow (Internal)
+The billing is handled by an external secure service (`pmt.xelta.ai`). The Flutter app **never** talks to the credit service directly.
 
-### 3. Insufficient Credits (402 Error)
+```mermaid
+sequenceDiagram
+    participant App as Flutter App
+    participant API as Comic Flow Backend
+    participant CS as Credit Service (pmt.xelta.ai)
+
+    App->>API: POST /api/v1/project (Concept)
+    API->>API: Verify User JWT
+    API->>CS: GET /service/users/credit-balance (Check)
+    CS-->>API: Balance: 5000
+    API->>API: Generate Story (AI)
+    API->>CS: POST /service/users/credits-debits (Deduct 40)
+    Note right of API: Secret Internal Key Auth
+    CS-->>API: Success (Remaining: 4960)
+    API-->>App: Return Story (201 Created)
+```
+
+### 3. Success-Only Deductions
+- **Immediate deduction**: Story and Script generation are deducted immediately upon successful AI completion.
+- **Background deduction**: For **Character** and **Panel** generation, credits are deducted **per-item** only after the image is successfully uploaded to R2.
+- **Fail-Safe**: If an AI generation fails or an upload error occurs, **no credits are deducted**. 
+
+### 4. API Endpoints for Flutter
+
+#### Check Balance
+**Endpoint:** `GET /api/v1/credits/balance`  
+**Headers:** `Authorization: Bearer <token>`  
+**Response:**
+```json
+{
+  "credits": 5000,
+  "user_id": "ffc7d331-..."
+}
+```
+
+#### Credit History
+**Endpoint:** `GET /api/v1/credits/history`  
+**Headers:** `Authorization: Bearer <token>`  
+**Response:** `List<CreditTransaction>`
+
+### 5. Insufficient Credits (402 Error)
 If a user's balance is lower than the required amount, the API returns:
 - **Status Code**: `402 Payment Required`
-- **Body**: `{"success": false, "message": "Insufficient credits", "required": 1000, "available": 50}`
+- **Body**: 
+```json
+{
+  "success": false,
+  "message": "Insufficient credits",
+  "required": 1000,
+  "available": 50,
+  "error_code": "INSUFFICIENT_CREDITS"
+}
+```
+
 
 ---
 

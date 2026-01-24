@@ -1,11 +1,13 @@
 """
-Credit Service for External Xelta API.
-Handles credit balance checks and deductions via external internal Credit API.
+Credit Service for Comic Flow API.
+Handles credit checks and deductions via External Credit Service API.
+Implementation follows the "Credit Service API - Python Implementation Guide".
 """
-import logging
 import os
+import time
 import requests
-from typing import Dict, Any, Optional
+import logging
+from typing import Optional, Dict, Any
 
 from app.config import Config
 
@@ -16,129 +18,97 @@ USER_AGENT = "internal-credit-client/1.0"
 REQUEST_TIMEOUT = 30  # seconds
 
 def _get_headers() -> Dict[str, str]:
-    """Get headers required for Credit Service API as per guide."""
-    headers = {
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
-    }
-    
+    """
+    Get headers required for Credit Service API.
+    Follows strict internal service authentication requirements.
+    """
     internal_key = Config.INTERNAL_SERVICE_KEY
     if not internal_key:
-        logger.error("[CREDIT_SERVICE] INTERNAL_SERVICE_KEY is not set in environment")
-        raise RuntimeError("INTERNAL_SERVICE_KEY is not set")
+        logger.error("INTERNAL_SERVICE_KEY is not set")
+        raise RuntimeError("Credit service authentication key not configured")
     
-    # Guide specifies x-internal-key must be lowercase
-    headers["x-internal-key"] = internal_key.strip()
-    return headers
+    return {
+        "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,      # Critical for Cloudflare
+        "x-internal-key": internal_key.strip()  # Lowercase header as required
+    }
+
+def _make_request(method: str, url: str, params: dict = None, json: dict = None) -> requests.Response:
+    """
+    Helper to make HTTP requests with required headers and retry logic.
+    Identical to PhotoGPT implementation.
+    """
+    headers = _get_headers()
+    
+    # Simple retry logic (3 attempts)
+    for attempt in range(3):
+        try:
+            response = requests.request(
+                method, 
+                url, 
+                headers=headers, 
+                params=params, 
+                json=json, 
+                timeout=REQUEST_TIMEOUT
+            )
+            return response
+        except requests.RequestException as e:
+            logger.warning(f"[CREDIT_SERVICE] Attempt {attempt+1}/3 failed: {e}")
+            if attempt == 2: # Last attempt
+                logger.error(f"[CREDIT_SERVICE] Network error ({method} {url}): {e}")
+                raise Exception("Credit service unavailable after retries")
+            time.sleep(1) # Wait 1s before retry
+            
+    raise Exception("Credit service unavailable")
 
 def get_user_balance(user_id: str) -> Dict[str, Any]:
     """
-    Get user's current credit balance from internal credits API.
+    Get user balance.
     Endpoint: GET /service/users/credit-balance
     """
     if not Config.CREDIT_SERVICE_BASE_URL:
-        raise RuntimeError("CREDIT_SERVICE_BASE_URL not configured")
+        logger.error("CREDIT_SERVICE_BASE_URL not configured")
+        raise RuntimeError("Server configuration error")
     
-    url = f"{Config.CREDIT_SERVICE_BASE_URL.rstrip('/')}/service/users/credit-balance"
+    base_url = Config.CREDIT_SERVICE_BASE_URL.rstrip('/')
+    url = f"{base_url}/service/users/credit-balance"
     
-    try:
-        # Guide specifies using params for GET, not JSON body
-        params = {"userId": user_id}
-        
-        logger.debug("[CREDIT_SERVICE] Fetching balance for user: %s", user_id)
-        response = requests.get(
-            url,
-            params=params,
-            headers=_get_headers(),
-            timeout=REQUEST_TIMEOUT
-        )
-        response.raise_for_status()
-        
-        result = response.json()
-        logger.info("[CREDIT_SERVICE] ✅ Balance for user %s: %s", user_id, result.get("data", {}).get("balance"))
-        return result
-        
-    except requests.exceptions.HTTPError as e:
-        logger.error("[CREDIT_SERVICE] ❌ HTTP Error %s: %s", e.response.status_code, response.text)
-        raise
-    except Exception as e:
-        logger.error("[CREDIT_SERVICE] ❌ Error getting balance: %s", str(e))
-        raise
-
-def deduct_credits_api(
-    user_id: str,
-    amount: int,
-    resource_type: str,
-    resource_id: str
-) -> Dict[str, Any]:
-    """
-    Deduct credits from user account via internal credits API.
-    Endpoint: POST /service/users/credits-debits
-    """
-    if not Config.CREDIT_SERVICE_BASE_URL:
-        raise RuntimeError("CREDIT_SERVICE_BASE_URL not configured")
-    
-    url = f"{Config.CREDIT_SERVICE_BASE_URL.rstrip('/')}/service/users/credits-debits"
-    
-    # Payload as per implementation guide
-    payload = {
-        "type": "USAGE",
-        "userId": user_id,
-        "amount": -abs(amount),  # CRITICAL: Must be negative for debit
-        "resourceType": resource_type,
-        "resourceId": resource_id
-        # Note: description field is NOT included per guide
-    }
-    
-    logger.info(
-        "[CREDIT_SERVICE] Deducting %d credits for user %s (Type: %s, ID: %s)",
-        amount, user_id, resource_type, resource_id
-    )
+    # Required: userId in query params (as per guide)
+    params = {"userId": user_id}
     
     try:
-        response = requests.post(
-            url,
-            json=payload,
-            headers=_get_headers(),
-            timeout=REQUEST_TIMEOUT
-        )
+        response = _make_request("GET", url, params=params)
         response.raise_for_status()
-        
-        result = response.json()
-        logger.info(
-            "[CREDIT_SERVICE] ✅ Deducted %d credits. Remaining: %s",
-            amount, result.get("remainingCredits")
-        )
-        return result
-        
     except requests.exceptions.HTTPError as e:
         status_code = e.response.status_code
-        if status_code == 402:
-            logger.warning("[CREDIT_SERVICE] ⚠️ Insufficient credits for user %s", user_id)
-        elif status_code == 401 or status_code == 403:
-            logger.error("[CREDIT_SERVICE] ❌ Auth failed for Credit Service - check INTERNAL_SERVICE_KEY")
-        
-        logger.error("[CREDIT_SERVICE] ❌ HTTP Error %s: %s", status_code, response.text)
-        raise
-    except Exception as e:
-        logger.error("[CREDIT_SERVICE] ❌ Error deducting credits: %s", str(e))
+        if status_code == 401:
+            logger.error("[CREDIT_SERVICE] Unauthorized - check INTERNAL_SERVICE_KEY")
+        elif status_code == 403:
+            logger.error("[CREDIT_SERVICE] Forbidden - check key or Cloudflare")
+        else:
+            logger.error(f"[CREDIT_SERVICE] HTTP Error {status_code}: {e.response.text}")
         raise
 
+    data = response.json()
+    if not data.get("ok"):
+         raise ValueError(f"Response not OK: {data.get('message')}")
+    
+    return data
+
 class CreditService:
-    """Wrapper class to maintain backward compatibility with existing controllers."""
+    """Wrapper class to integrate with Comic Flow controllers."""
     
     def get_user_credits(self, user_id: str, auth_token: Optional[str] = None) -> int:
-        """Get user credits (backward compatibility)."""
+        """Get user credits (Backward compatible)."""
         try:
             result = get_user_balance(user_id)
-            # Response structure matches guide: result['data']['balance']
-            return int(result.get("data", {}).get("balance", 0))
+            return int(result['data']['balance'])
         except Exception as e:
-            logger.error("[CREDIT_SERVICE] Failed to get user credits: %s", e)
+            logger.error(f"[CREDIT_SERVICE] Failed to get user credits: {e}")
             return 0
             
     def check_credits(self, user_id: str, required_amount: int, auth_token: Optional[str] = None) -> bool:
-        """Check if user has enough credits (backward compatibility)."""
+        """Check if user has enough credits."""
         if not Config.ENABLE_CREDIT_SYSTEM:
             return True
         balance = self.get_user_credits(user_id)
@@ -151,31 +121,49 @@ class CreditService:
         service: str,
         reference_id: str,
         metadata: Optional[Dict[str, Any]] = None,
-        resource_type: str = "comic_generation",
+        resource_type: str = "image_generation",
         auth_token: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Deduct credits (backward compatibility wrapper for deduct_credits_api)."""
+        """
+        Deduct credits.
+        Endpoint: POST /service/users/credits-debits
+        """
         if not Config.ENABLE_CREDIT_SYSTEM:
-            return {"success": True, "status": "disabled"}
-            
+            return {"status": "disabled"}
+
+        base_url = Config.CREDIT_SERVICE_BASE_URL.rstrip('/')
+        url = f"{base_url}/service/users/credits-debits"
+        
+        # Payload matching the Python Implementation Guide
+        payload = {
+            "type": "USAGE",
+            "userId": user_id,
+            "amount": -abs(amount),  # Critical: Must be negative for debit
+            "resourceType": resource_type,
+            "resourceId": reference_id
+        }
+        
         try:
-            # Guide uses resource_type and resource_id
-            result = deduct_credits_api(
-                user_id=user_id,
-                amount=amount,
-                resource_type=resource_type,
-                resource_id=reference_id
-            )
+            response = _make_request("POST", url, json=payload)
+            response.raise_for_status()
             
+            result = response.json()
+            # Success response as per Snippet requirements
             return {
                 "success": True,
-                "amount_deducted": amount,
+                "status": "success" if result.get("success") else "failed", 
+                "amount_deducted": result.get("creditsDeducted", amount),
                 "remaining_credits": result.get("remainingCredits"),
                 "transaction_id": result.get("transactionId")
             }
+            
+        except requests.exceptions.HTTPError as e:
+            status_code = e.response.status_code
+            logger.error(f"[CREDIT_SERVICE] Deduction failed for user {user_id}: {e.response.text}")
+            return {"success": False, "status": "failed", "error": f"HTTP {status_code}"}
         except Exception as e:
-            logger.error("[CREDIT_SERVICE] Deduction failed: %s", e)
-            return {"success": False, "error": str(e)}
+            logger.critical(f"CRITICAL: Failed to deduct credits for {user_id}. Error: {e}")
+            return {"success": False, "status": "failed", "error": str(e)}
 
 # Singleton instance
 credits = CreditService()

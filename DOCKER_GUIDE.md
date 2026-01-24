@@ -48,6 +48,10 @@ docker run -d `
   -e BYTEPLUS_API_KEY="your-api-key" `
   -e BYTEPLUS_MODEL_SCRIPT="seed-1.6-250915" `
   -e BYTEPLUS_MODEL_IMAGE="seedream-4.5-251128" `
+  -e JWT_SECRET="your-jwt-signing-secret" `
+  -e CREDIT_SERVICE_BASE_URL="https://pmt.xelta.ai" `
+  -e REDIS_URL="redis://localhost:6379" `
+  -e ENABLE_CREDIT_SYSTEM="True" `
   -e DEBUG="False" `
   comic-generator:latest
 ```
