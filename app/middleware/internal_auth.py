@@ -21,7 +21,7 @@ def require_internal_service(f):
     @functools.wraps(f)
     def decorated_function(*args, **kwargs):
         # Extract X-Internal-Key (Werkzeug headers are case-insensitive)
-        provided_key = request.headers.get('X-Internal-Key')
+        provided_key = request.headers.get('internal-service-key')
         
         if not provided_key:
             logger.warning("[INTERNAL_AUTH] ❌ Missing X-Internal-Key header")

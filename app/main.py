@@ -8,7 +8,7 @@ import logging
 import sys
 from typing import Any, Dict, Tuple
 
-from flask import Flask, Response
+from flask import Flask, Response, request
 from flask_cors import CORS
 from dotenv import load_dotenv
 from werkzeug.middleware.proxy_fix import ProxyFix

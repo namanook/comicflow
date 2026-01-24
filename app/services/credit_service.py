@@ -72,6 +72,7 @@ def get_user_balance(user_id: str) -> Dict[str, Any]:
     
     base_url = Config.CREDIT_SERVICE_BASE_URL.rstrip('/')
     url = f"{base_url}/service/users/credit-balance"
+    logger.info(f"[CREDIT_SERVICE] Fetching balance from: {url}")
     
     # Required: userId in query params (as per guide)
     params = {"userId": user_id}
@@ -83,17 +84,23 @@ def get_user_balance(user_id: str) -> Dict[str, Any]:
         status_code = e.response.status_code
         if status_code == 401:
             logger.error("[CREDIT_SERVICE] Unauthorized - check INTERNAL_SERVICE_KEY")
+        elif status_code == 402:
+            # Although GET balance shouldn't usually return 402, we follow doc's error handling
+            logger.error("[CREDIT_SERVICE] Insufficient credits retrieved during balance check")
         elif status_code == 403:
             logger.error("[CREDIT_SERVICE] Forbidden - check key or Cloudflare")
         else:
             logger.error(f"[CREDIT_SERVICE] HTTP Error {status_code}: {e.response.text}")
         raise
 
-    data = response.json()
-    if not data.get("ok"):
-         raise ValueError(f"Response not OK: {data.get('message')}")
-    
-    return data
+    try:
+        data = response.json()
+        if not data.get("ok"):
+             raise ValueError(f"Response not OK: {data.get('message')}")
+        return data
+    except (ValueError, KeyError, TypeError) as e:
+        logger.error(f"[CREDIT_SERVICE] Invalid response format: {response.text}")
+        raise
 
 class CreditService:
     """Wrapper class to integrate with Comic Flow controllers."""
@@ -153,17 +160,20 @@ class CreditService:
                 "success": True,
                 "status": "success" if result.get("success") else "failed", 
                 "amount_deducted": result.get("creditsDeducted", amount),
-                "remaining_credits": result.get("remainingCredits"),
+                "balance_after": result.get("remainingCredits", "unknown"),
                 "transaction_id": result.get("transactionId")
             }
             
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code
             logger.error(f"[CREDIT_SERVICE] Deduction failed for user {user_id}: {e.response.text}")
-            return {"success": False, "status": "failed", "error": f"HTTP {status_code}"}
+            
+            # Match PhotoGPT logic: return failed status but let controller handle flow
+            return {"status": "failed", "error": f"HTTP {status_code}: {e.response.text}"}
+            
         except Exception as e:
             logger.critical(f"CRITICAL: Failed to deduct credits for {user_id}. Error: {e}")
-            return {"success": False, "status": "failed", "error": str(e)}
+            return {"status": "failed_but_succeeded", "error": str(e)}
 
 # Singleton instance
 credits = CreditService()
