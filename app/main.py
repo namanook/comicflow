@@ -103,7 +103,7 @@ def create_app() -> Flask:
     def health() -> Tuple[Dict[str, str], int]:
         """Health check endpoint. Sensitive but allows bypass for internal monitoring."""
         # Check 1: Private Internal Key Bypass (for load balancers)
-        prov_key = request.headers.get('X-Internal-Key')
+        prov_key = request.headers.get('X-Internal-Key') or request.headers.get('internal-service-key')
         if prov_key and prov_key.strip() == Config.INTERNAL_SERVICE_KEY.strip():
              return {"status": "healthy", "auth": "internal_key"}, 200
              
