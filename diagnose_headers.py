@@ -1,6 +1,10 @@
 import os
 import requests
 import json
+from dotenv import load_dotenv
+
+# Load .env file (same as main app)
+load_dotenv()
 
 # Setup exactly like credit_service.py
 USER_AGENT = "internal-credit-client/1.0"

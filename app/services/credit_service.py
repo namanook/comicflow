@@ -14,7 +14,7 @@ from app.config import Config
 logger = logging.getLogger("comic_flow.credit_service")
 
 # Default settings as per implementation guide
-USER_AGENT = "internal-credit-client/1.0"
+USER_AGENT = "Mozilla/5.0 (compatible; ComicFlowBackend/1.0; +http://comicflow.ai)"
 REQUEST_TIMEOUT = 30  # seconds
 
 def _get_headers() -> Dict[str, str]:
