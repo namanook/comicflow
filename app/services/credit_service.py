@@ -14,7 +14,7 @@ from app.config import Config
 logger = logging.getLogger("comic_flow.credit_service")
 
 # Default settings as per implementation guide
-USER_AGENT = "Mozilla/5.0 (compatible; ComicFlowBackend/1.0; +http://comicflow.ai)"
+USER_AGENT = "internal-credit-client/1.0"
 REQUEST_TIMEOUT = 30  # seconds
 
 def _get_headers() -> Dict[str, str]:
@@ -30,8 +30,7 @@ def _get_headers() -> Dict[str, str]:
     return {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
-        "X-Internal-Key": internal_key.strip(),      # Standard from guide
-        "internal-service-key": internal_key.strip() # Fallback for mismatch
+        "internal-service-key": internal_key.strip()
     }
 
 def _make_request(method: str, url: str, params: dict = None, json: dict = None) -> requests.Response:
