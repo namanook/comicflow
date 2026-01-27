@@ -30,7 +30,7 @@ def _get_headers() -> Dict[str, str]:
     return {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,      # Critical for Cloudflare
-        "x-internal-key": internal_key.strip()  # Lowercase header as required
+        "X-Internal-Key": internal_key.strip()  # Try Camel-Case if lowercase is failing
     }
 
 def _make_request(method: str, url: str, params: dict = None, json: dict = None) -> requests.Response:
