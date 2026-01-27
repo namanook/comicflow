@@ -16,7 +16,8 @@ def test_headers_outbound():
     headers = {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
-        "X-Internal-Key": INTERNAL_KEY.strip() # Using the Camel-Case version we just switched to
+        "X-Internal-Key": INTERNAL_KEY.strip(),
+        "internal-service-key": INTERNAL_KEY.strip()
     }
     
     print(f"Sending to: {url}")
