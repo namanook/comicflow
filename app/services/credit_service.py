@@ -14,7 +14,7 @@ from app.config import Config
 logger = logging.getLogger("comic_flow.credit_service")
 
 # Default settings as per implementation guide
-USER_AGENT = "internal-credit-client/1.0"
+USER_AGENT = "xelta-internal-credit-service/1.0"
 REQUEST_TIMEOUT = 30  # seconds
 
 def _get_headers() -> Dict[str, str]:
@@ -30,6 +30,7 @@ def _get_headers() -> Dict[str, str]:
     return {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
+        "X-Internal-Service": "credit-service",
         "x-internal-key": internal_key.strip()
     }
 

@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Setup exactly like credit_service.py
-USER_AGENT = "internal-credit-client/1.0"
+USER_AGENT = "xelta-internal-credit-service/1.0"
 INTERNAL_KEY = os.getenv("INTERNAL_SERVICE_KEY", "test-key-123")
 
 def test_headers_outbound():
@@ -20,8 +20,8 @@ def test_headers_outbound():
     headers = {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
-        "X-Internal-Key": INTERNAL_KEY.strip(),
-        "internal-service-key": INTERNAL_KEY.strip()
+        "X-Internal-Service": "credit-service",
+        "x-internal-key": INTERNAL_KEY.strip()
     }
     
     print(f"Sending to: {url}")
