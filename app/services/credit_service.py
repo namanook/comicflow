@@ -30,7 +30,7 @@ def _get_headers() -> Dict[str, str]:
     return {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
-        "internal-service-key": internal_key.strip()
+        "x-internal-key": internal_key.strip()
     }
 
 def _make_request(method: str, url: str, params: dict = None, json: dict = None) -> requests.Response:
