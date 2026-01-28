@@ -22,6 +22,7 @@ from app.routes.panel_router import panel_bp
 from app.routes.cover_router import cover_bp
 from app.config import Config
 from app.middleware.limiter import init_limiter
+from app.services.session import init_db
 
 # Configure root logger
 logging.basicConfig(
@@ -41,6 +42,15 @@ def create_app() -> Flask:
 
     # Initialize Rate Limiter
     init_limiter(application)
+
+    # Validate Configuration
+    if not Config.validate():
+        sys.exit(1)
+
+    # Initialize Database Connection
+    if not init_db():
+        logger.critical("Database connection failed. Exiting.")
+        sys.exit(1)
 
     # Secure CORS configuration using allowed origins from config
     CORS(

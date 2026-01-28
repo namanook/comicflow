@@ -19,13 +19,14 @@
 ### Base Configuration
 - **Production URL**: `https://comicflow.xelta.ai`
 - **Base API Path**: `https://comicflow.xelta.ai/api/v1`
-- **Content-Type**: `application/json`
-- **Authentication**: Bearer Token (REQUIRED on ALL endpoints)
+- **Content-Type**: `application/json` (REQUIRED for all POST requests)
+- **Authentication**: Stateless JWT (Bearer Token REQUIRED)
 
 ### Key Features
-- ✅ **Unified Auth**: All 38 endpoints protected with Bearer tokens
-- ✅ **Auto User Mapping**: `user_id` extracted from session (never send manually)
-- ✅ **Organized Storage**: Date-based R2 storage (`uploads/YYYY-MM-DD/category/`)
+- ✅ **Stateless Auth**: Verified via JWT signature (High performance/WAF friendly)
+- ✅ **Unified Auth**: All endpoints protected with standard Bearer tokens
+- ✅ **Auto User Mapping**: `user_id` extracted from JWT (never send manually)
+- ✅ **Production Ready**: Optimized for Cloudflare WAF and high concurrency
 - ✅ **Real-time Streaming**: SSE for story & script generation
 - ✅ **Async Processing**: Background jobs for heavy AI tasks
 
@@ -37,33 +38,28 @@
 
 ```
 ┌─────────────┐         ┌──────────────┐         ┌─────────────┐
-│   Flutter   │         │  Comic API   │         │  MongoDB    │
-│     App     │         │   Backend    │         │ (xelta-dev) │
+│   Flutter   │         │  Comic API   │         │   Local     │
+│     App     │         │   Backend    │         │ (JWT Cache) │
 └──────┬──────┘         └──────┬───────┘         └──────┬──────┘
        │                       │                        │
-       │ 1. Login Request      │                        │
+       │ 1. API Request        │                        │
+       │ (Bearer Token)        │                        │
        │──────────────────────>│                        │
-       │                       │ 2. Create Session      │
-       │                       │───────────────────────>│
+       │                       │ 2. Decode JWT          │
+       │                       │ (No DB lookup req.)    │
        │                       │                        │
-       │                       │ 3. Return sessionToken │
-       │                       │<───────────────────────│
-       │ 4. sessionToken       │                        │
-       │<──────────────────────│                        │
+       │                       │ 3. Extract User Data   │
+       │                       │ (Stateless)            │
        │                       │                        │
-       │ 5. API Request        │                        │
-       │ (Bearer: token)       │                        │
-       │──────────────────────>│                        │
-       │                       │ 6. Verify Session      │
-       │                       │───────────────────────>│
-       │                       │                        │
-       │                       │ 7. Get userId          │
-       │                       │<───────────────────────│
-       │                       │                        │
-       │ 8. Response (auto     │                        │
-       │    user_id mapped)    │                        │
+       │ 4. Service Response   │                        │
+       │ (Auto-mapped user_id) │                        │
        │<──────────────────────│                        │
 ```
+
+### Authentication Details
+- **Protocol**: JSON Web Token (JWT)
+- **Security**: HS256 Signed (Stateless)
+- **Validation**: Server verifies signature using `JWT_SECRET`. No database round-trip is needed for identity verification, making the API extremely fast.
 
 ### Session Token Format
 ```
@@ -116,24 +112,24 @@ The Comic Flow API uses a **"Success-Only"** credit model. Users are only charge
 | **Panel Image** | 1000 | Deducted per-panel (Async) | `image_generation` |
 | **Comic Cover** | 1000 | Deducted after S3 upload | `image_generation` |
 
-### 2. Authentication Flow (Internal)
-The billing is handled by an external secure service (`pmt.xelta.ai`). The Flutter app **never** talks to the credit service directly.
+### 2. Implementation Flow (Direct DB Mode)
+The credit system is now integrated directly into the backend using **PostgreSQL**. This ensures atomic transactions and 100% accurate balance tracking.
 
 ```mermaid
 sequenceDiagram
     participant App as Flutter App
     participant API as Comic Flow Backend
-    participant CS as Credit Service (pmt.xelta.ai)
+    participant DB as Postgres (autocrop_db)
 
-    App->>API: POST /api/v1/project (Concept)
-    API->>API: Verify User JWT
-    API->>CS: GET /service/users/credit-balance (Check)
-    CS-->>API: Balance: 5000
+    App->>API: POST /api/v1/story/generate/id
+    API->>API: Verify User JWT (Stateless)
+    API->>DB: SELECT balance FROM user_credit_balances
+    API->>API: Logic: Is balance >= 40?
     API->>API: Generate Story (AI)
-    API->>CS: POST /service/users/credits-debits (Deduct 40)
-    Note right of API: Secret Internal Key Auth
-    CS-->>API: Success (Remaining: 4960)
-    API-->>App: Return Story (201 Created)
+    API->>DB: BEGIN TRANSACTION (Debit 40)
+    API->>DB: INSERT credit_transactions (Ledger)
+    API->>DB: COMMIT
+    API-->>App: Return Story (Success)
 ```
 
 ### 3. Success-Only Deductions

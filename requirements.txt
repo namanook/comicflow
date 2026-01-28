@@ -8,6 +8,8 @@ flask-limiter==3.5.0 # Rate limiting
 # Database & Storage
 pymongo==4.6.3     # Security update (was 4.6.1)
 boto3==1.34.34
+sqlalchemy==2.0.45
+psycopg2-binary==2.9.11
 
 # Authentication
 PyJWT==2.10.1

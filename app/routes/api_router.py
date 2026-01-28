@@ -53,11 +53,14 @@ def get_chat(project_id):
 @api_bp.route("/project", methods=["POST"])
 @require_jwt_auth
 def create_project():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"error": "JSON body required"}), 400
+        
     user_id = g.user_id # Automatically extracted from Auth token
     concept = data.get("concept")
     if not concept:
-        return jsonify({"error": "concept required"}), 400
+        return jsonify({"error": "concept string required in JSON body"}), 400
     result = script_ctrl.create_project_with_story(user_id, concept)
     return jsonify(result), 201
 

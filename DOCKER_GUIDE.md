@@ -40,7 +40,7 @@ docker run -d `
   --name comic-gen-app `
   -p 5000:5000 `
   -e MONGO_URI="your-mongo-uri" `
-  -e MONGO_DB="xelta-dev" `
+  -e MONGO_DB="xelta" `
   -e R2_ENDPOINT="your-r2-endpoint" `
   -e R2_ACCESS_KEY="your-access-key" `
   -e R2_SECRET_KEY="your-secret-key" `
@@ -49,7 +49,7 @@ docker run -d `
   -e BYTEPLUS_MODEL_SCRIPT="seed-1.6-250915" `
   -e BYTEPLUS_MODEL_IMAGE="seedream-4.5-251128" `
   -e JWT_SECRET="your-jwt-signing-secret" `
-  -e CREDIT_SERVICE_BASE_URL="https://pmt.xelta.ai" `
+  -e DATABASE_URL="postgresql://..." `
   -e REDIS_URL="redis://localhost:6379" `
   -e ENABLE_CREDIT_SYSTEM="True" `
   -e DEBUG="False" `

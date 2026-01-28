@@ -25,7 +25,7 @@ services:
       - JWT_ALGORITHM=${JWT_ALGORITHM}
       - CREDIT_SERVICE_BASE_URL=${CREDIT_SERVICE_BASE_URL}
     ports:
-      - "3002:5000" # External:Internal
+      - "5000:5000" # Standardized port mapping for local/container parity
     depends_on:
       - redis_db
     extra_hosts:

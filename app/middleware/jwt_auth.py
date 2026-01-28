@@ -126,11 +126,4 @@ def require_jwt_auth(f: Callable) -> Callable:
                 "success": False,
                 "message": "Invalid or expired token."
             }), 401
-        except Exception as e:
-            logger.error(f"[AUTH] ⚠️ Authentication error: {str(e)}")
-            return jsonify({
-                 "success": False,
-                 "message": "Authentication failed."
-            }), 500
-            
     return decorated

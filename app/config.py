@@ -14,6 +14,9 @@ class Config:
     MONGO_DB: str = os.getenv("MONGO_DB", "comic_gen")
     AUTH_MONGO_DB: str = os.getenv("AUTH_MONGO_DB", "xelta")
 
+    # Postgres Database (SQLAlchemy)
+    DATABASE_URL: Optional[str] = os.getenv("DATABASE_URL")
+
     # Cloudflare R2 Storage
     R2_ENDPOINT: Optional[str] = os.getenv("R2_ENDPOINT")
     R2_ACCESS_KEY: Optional[str] = os.getenv("R2_ACCESS_KEY")
@@ -52,6 +55,7 @@ class Config:
             ("R2_ACCESS_KEY", Config.R2_ACCESS_KEY),
             ("R2_SECRET_KEY", Config.R2_SECRET_KEY),
             ("R2_BUCKET", Config.R2_BUCKET),
+            ("DATABASE_URL", Config.DATABASE_URL),
         ]
 
         missing = [name for name, val in required if not val]
