@@ -73,7 +73,7 @@ class CreditTransaction(Base):
     source = Column(
         String(30),
         nullable=False,
-        default="system",
+        default="Comic Flow",
     )
 
     balance_after = Column(

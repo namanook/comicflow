@@ -118,7 +118,7 @@ def credit_debit_service(input_data: Dict[str, Any]) -> Dict[str, Any]:
                     credits=cost,
                     direction="debit",
                     reference_id=reference_id,
-                    source="system",
+                    source="Comic Flow",
                     balance_after=new_balance,
                     tx_metadata={
                         "jobId": job_id,
