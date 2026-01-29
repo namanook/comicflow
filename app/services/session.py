@@ -5,7 +5,7 @@ from app.config import Config
 
 logger = logging.getLogger("comic_flow.db")
 
-# Use DATABASE_URL from Config
+
 DATABASE_URL = Config.DATABASE_URL
 
 if not DATABASE_URL:

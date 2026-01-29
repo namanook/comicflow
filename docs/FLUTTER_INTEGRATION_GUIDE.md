@@ -18,9 +18,13 @@
 
 ### Base Configuration
 - **Production URL**: `https://comicflow.xelta.ai`
-- **Base API Path**: `https://comicflow.xelta.ai/api/v1`
+- **Base API Path**: `https://comicflow.xelta.ai/api/v1` (Note: Avoid trailing slash)
 - **Content-Type**: `application/json` (REQUIRED for all POST requests)
 - **Authentication**: Stateless JWT (Bearer Token REQUIRED)
+- **Service Billing**: Success-Only Model (Postgres-based transactions)
+
+> [!IMPORTANT]
+> **Avoid Double Slashes (`//`)**: Ensure your `baseUrl` is `https://comicflow.xelta.ai/api/v1` (NO trailing slash) and your endpoint calls are `endpoint` (NO leading slash). Double slashes like `api/v1//project` will be BLOCKED by the production Cloudflare WAF.
 
 ### Key Features
 - ✅ **Stateless Auth**: Verified via JWT signature (High performance/WAF friendly)
@@ -70,8 +74,8 @@ sess_NWZhZmExNjQyYWI0NGQ5YTU4NmU4ZTZjN2Q0NmNlZjk...
 - ✅ **Include token in ALL requests** - No exceptions
 - ✅ **Never send `user_id` in request body** - It's auto-extracted
 - ✅ **Store token securely** - Use Flutter Secure Storage
-- ✅ **Use `X-Session-Token` header** - Preferred method (or `Authorization: Bearer` as fallback)
-- ❌ **Don't hardcode tokens** - Always get from auth system
+- ✅ **X-Session-Token header is NOT recommended** - Use standard `Authorization: Bearer <token>`
+- ❌ **Avoid Double Slashes** - Ensure your Base URL is `https://comicflow.xelta.ai/api/v1` and you call `endpoint` (NOT `/endpoint`). Calling `baseUrl + "/project"` often results in `.../api/v1//project` which is invalid for Cloudflare WAF.
 
 ### Global Authentication Headers
 You can provide the JWT token using any of the following methods. The backend will automatically check them in this priority order:
@@ -104,16 +108,16 @@ The Comic Flow API uses a **"Success-Only"** credit model. Users are only charge
 ### 1. Credit Costs
 | Operation | Cost (Credits) | Deduction Logic | Resource Type |
 |-----------|----------------|----------------|---------------|
-| **Story Generation** | 40 | Deducted on success | `story_generation` |
-| **Story Refinement** | 40 | Deducted on success | `story_refinement` |
-| **Script Generation** | 40 | Deducted on success | `script_generation` |
-| **Script Refinement** | 40 | Deducted on success | `script_refinement` |
-| **Character Image** | 1000 | Deducted after S3 upload | `image_generation` |
-| **Panel Image** | 1000 | Deducted per-panel (Async) | `image_generation` |
-| **Comic Cover** | 1000 | Deducted after S3 upload | `image_generation` |
+| **Story Generation** | 40 | Deducted after story creation | `story_generation` |
+| **Story Refinement** | 40 | Deducted after successful edit | `story_refinement` |
+| **Script Generation** | 40 | Deducted after script creation | `script_generation` |
+| **Script Refinement** | 40 | Deducted after successful edit | `script_refinement` |
+| **Character Image** | 1000 | **Success-Only**: After R2 Upload | `image_generation` |
+| **Panel Image** | 1000 | **Success-Only**: After R2 Upload | `image_generation` |
+| **Comic Cover** | 1000 | **Success-Only**: After R2 Upload | `image_generation` |
 
-### 2. Implementation Flow (Direct DB Mode)
-The credit system is now integrated directly into the backend using **PostgreSQL**. This ensures atomic transactions and 100% accurate balance tracking.
+### 2. Implementation Flow (Atomic Postgres)
+The credit system is now integrated directly into the backend using **PostgreSQL** with Row-Level Locking. This ensures 100% accurate balance tracking and prevents double-spending.
 
 ```mermaid
 sequenceDiagram
@@ -133,24 +137,47 @@ sequenceDiagram
 ```
 
 ### 3. Success-Only Deductions
-- **Immediate deduction**: Story and Script generation are deducted immediately upon successful AI completion.
-- **Background deduction**: For **Character** and **Panel** generation, credits are deducted **per-item** only after the image is successfully uploaded to R2.
-- **Fail-Safe**: If an AI generation fails or an upload error occurs, **no credits are deducted**. 
+- **Image Generation**: For **Character**, **Panel**, and **Cover** generation, credits are deducted ONLY after the image is successfully uploaded to R2 Cloud Storage.
+- **Fail-Safe**: If the AI detects sensitive content or the cloud upload fails, **no credits are deducted**. 
+- **Retry Logic**: If you encounter a 402 error, the frontend should immediately prompt the user to top-up, as the API performs an upfront balance check before initiating heavy AI tasks.
 
-### 4. API Endpoints for Flutter
+### 11. Credit Balance
+Check current user balance and service costs.
 
-#### Check Balance
-**Endpoint:** `GET /api/v1/credits/balance`  
-**Headers:** `Authorization: Bearer <token>`  
-**Response:**
+**Endpoint**: `GET /credits/balance`
+
+**Response** (200):
 ```json
 {
-  "credits": 5000,
-  "user_id": "ffc7d331-..."
+  "credits": 5400,
+  "user_id": "user_123",
+  "costs": {
+    "story": 40,
+    "script": 40,
+    "character_image": 1000,
+    "panel_image": 1000
+  }
 }
 ```
 
-#### Credit History
+### 12. Credit Costs
+Retrieve all current service costs (useful for UI dialogs).
+
+**Endpoint**: `GET /credits/costs`
+
+**Response** (200):
+```json
+{
+  "story": 40,
+  "script": 40,
+  "character_image": 1000,
+  "panel_image": 1000,
+  "image_generation": 1000
+}
+```
+
+### 13. Transaction History
+Lists recent credit activities.
 **Endpoint:** `GET /api/v1/credits/history`  
 **Headers:** `Authorization: Bearer <token>`  
 **Response:** `List<CreditTransaction>`
@@ -702,38 +729,35 @@ class ComicApiService {
   }
 
   Future<Map<String, dynamic>> checkPdfStatus(String projectId) async {
-    try {
-      final response = await _dio.get('/pdf/status/$projectId');
-      return response.data;
-    } on DioException catch (e) {
-      _handleDioError(e);
-      rethrow; // Re-throw after handling
-    }
+    final response = await http.get(
+      Uri.parse('$baseUrl/pdf/status/$projectId'),
+      headers: _authHeaders,
+    );
+    _handleError(response);
+    return jsonDecode(response.body);
   }
 
   // ========== 💰 CREDIT SYSTEM ==========
 
   // Check current balance
   Future<Map<String, dynamic>> getCreditsBalance() async {
-    try {
-      final response = await _dio.get('/credits/balance');
-      return response.data; // returns {"credits": 5000, "user_id": "..."}
-    } on DioException catch (e) {
-      _handleDioError(e);
-      rethrow;
-    }
+    final response = await http.get(
+      Uri.parse('$baseUrl/credits/balance'),
+      headers: _authHeaders,
+    );
+    _handleError(response);
+    return jsonDecode(response.body); // returns {"credits": 5000, "user_id": "..."}
   }
 
   // Get transaction history (last 50)
   Future<List<CreditTransaction>> getCreditsHistory() async {
-    try {
-      final response = await _dio.get('/credits/history');
-      final List<dynamic> data = response.data;
-      return data.map((item) => CreditTransaction.fromJson(item)).toList();
-    } on DioException catch (e) {
-      _handleDioError(e);
-      rethrow;
-    }
+    final response = await http.get(
+      Uri.parse('$baseUrl/credits/history'),
+      headers: _authHeaders,
+    );
+    _handleError(response);
+    final List<dynamic> data = jsonDecode(response.body);
+    return data.map((item) => CreditTransaction.fromJson(item)).toList();
   }
 }
 
@@ -941,7 +965,7 @@ Authorization: Bearer sess_NWZhZmEx...
 ```json
 {
   "status": "generating",
-  "message": "Generation started"
+  "message": "Character generation started"
 }
 ```
 
@@ -1007,7 +1031,9 @@ Authorization: Bearer sess_NWZhZmEx...
 ```json
 {
   "project_id": "69452c2fb9a5cde5f8a59c7d",
-  "panels": [...]
+  "panels": [...],
+  "status": "generating",
+  "message": "Started generating 12 panels in background"
 }
 ```
 
@@ -1588,4 +1614,4 @@ while (true) {
 
 **Contact**: matchbestsoftwareaiml@gmail.com
 
-**Last Updated**: December 31, 2025
+**Last Updated**: January 28, 2026

@@ -31,7 +31,25 @@ def get_balance():
     balance = credits.get_user_credits(g.user_id, auth_token=g.user_token)
     return jsonify({
         "credits": balance,
-        "user_id": g.user_id
+        "user_id": g.user_id,
+        "costs": {
+            "story": Config.COST_STORY,
+            "script": Config.COST_SCRIPT,
+            "character_image": Config.COST_IMAGE,
+            "panel_image": Config.COST_IMAGE
+        }
+    })
+
+@api_bp.route("/credits/costs", methods=["GET"])
+@require_jwt_auth
+def get_costs():
+    """Get all current service costs"""
+    return jsonify({
+        "story": Config.COST_STORY,
+        "script": Config.COST_SCRIPT,
+        "character_image": Config.COST_IMAGE,
+        "panel_image": Config.COST_IMAGE,
+        "image_generation": Config.COST_IMAGE 
     })
 
 @api_bp.route("/credits/history", methods=["GET"])

@@ -15,12 +15,10 @@ class PanelController:
     def generate_all_panels(self, project_id: str, user_id: str = None, auth_token: Optional[str] = None) -> Dict[str, Any]:
         """Generate ALL panels asynchronously using threading"""
         import threading
-        from concurrent.futures import ThreadPoolExecutor, as_completed
         
         project = self.mongo.get_project(project_id)
         script = project.get("script", [])
         
-        # 1. Validation & Upfront Credit Check
         if not script:
              return {"error": "Script is empty"}
 
@@ -32,7 +30,6 @@ class PanelController:
                     "required": total_cost,
                     "status": "error"
                 }
-            print(f"DEBUG: Panel Credit Check Passed. Cost: {total_cost}")
         
         # Create placeholder panels with "generating" status
         panels = []
@@ -42,7 +39,6 @@ class PanelController:
                 panel_def, script, project.get("characters", [])
             )
             
-            # Create placeholder
             panel = {
                 "panel_id": panel_id,
                 "image_url": "",
@@ -68,7 +64,6 @@ class PanelController:
             )
             thread.start()
         
-        # Return immediately (don't wait for generation)
         return {
             "project_id": project_id, 
             "panels": panels,
@@ -80,19 +75,12 @@ class PanelController:
         """Generate panels for a specific page only"""
         project = self.mongo.get_project(project_id)
         script = project.get("script", [])
-        existing_panels = project.get("panels", [])
         
-        # Identify which panel defs match the requested IDs
-        print(f"DEBUG: Generating panels for IDs: {panel_ids}")
         target_defs = [p for p in script if str(p.get("panel_id")) in panel_ids]
-        print(f"DEBUG: Found {len(target_defs)} matching panel definitions in script.")
-        
         if not target_defs:
             return {"error": "No matching panels found", "project_id": project_id}
 
         # 1. Upfront Credit Check
-        # Filter out already existing/complete panels if we don't want to re-charge?
-        # Assuming regeneration always charges.
         total_cost = len(target_defs) * Config.COST_IMAGE
         if user_id and Config.ENABLE_CREDIT_SYSTEM:
             if not credits.check_credits(user_id, total_cost, auth_token=auth_token):
@@ -101,69 +89,25 @@ class PanelController:
                     "required": total_cost
                 }
         
-        generated_panels = []
-        
-        # 2. Parallel Generation
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-        
-        # We need a helper for page generation that returns result
-        def generate_single_page_panel(panel_def):
-            p_id = panel_def["panel_id"]
-            # Check existing? (Skipping for now as per logic, or maybe overwrite?)
-            # Logic says: if existing, append.
-            existing = next((p for p in existing_panels if p["panel_id"] == p_id), None)
-            if existing: # If logic is to skip existing
-                return existing
+        # 2. Set Status to Generating Atomic
+        for p_id in panel_ids:
+            self.mongo.update_panel_status(project_id, p_id, {"status": "generating", "error": None})
 
-            comprehensive_prompt = self._create_comprehensive_panel_prompt(panel_def, script, project.get("characters", []))
-            img_bytes = self.byteplus.generate_panel_image(p_id, comprehensive_prompt)
-            image_url, thumb_url = self.s3.upload_image_bytes(img_bytes, category="output", filename=p_id)
-            
-            # Deduct Credits
-            if user_id and Config.ENABLE_CREDIT_SYSTEM:
-                try:
-                    credits.deduct_credits_and_log(
-                        user_id=user_id,
-                        amount=Config.COST_IMAGE,
-                        service="Panel Generation (Page)",
-                        resource_type="image_generation",
-                        reference_id=f"{project_id}_{p_id}",
-                        metadata={"panel_id": p_id},
-                        auth_token=auth_token
-                    )
-                except Exception as e:
-                    print(f"Warning: Credit deduction failed for {p_id}: {e}")
-
-            new_panel = ComicPanelImage(
-                panel_id=p_id,
-                image_url=image_url,
-                thumb_url=thumb_url,
-                prompt=comprehensive_prompt
+        # 3. Parallel Generation via Background Tasks
+        import threading
+        for p_def in target_defs:
+            p_id = p_def["panel_id"]
+            thread = threading.Thread(
+                target=self._generate_panel_task,
+                args=(project_id, p_id, "", user_id, auth_token)
             )
-            return new_panel.__dict__
+            thread.start()
 
-        # Execute in parallel
-        with ThreadPoolExecutor(max_workers=5) as executor:
-            future_to_panel = {executor.submit(generate_single_page_panel, p_def): p_def for p_def in target_defs}
-            
-            for future in as_completed(future_to_panel):
-                try:
-                    res = future.result()
-                    generated_panels.append(res)
-                    # Update existing_panels list to include new result
-                    # Remove old if exists
-                    existing_panels = [p for p in existing_panels if p["panel_id"] != res["panel_id"]]
-                    existing_panels.append(res)
-                except Exception as exc:
-                    print(f"Page panel gen failed: {exc}")
-
-        # Update project with new list of panels
-        self.mongo.update_project(project_id, {"panels": existing_panels})
-        
         return {
             "project_id": project_id, 
             "page_num": page_num,
-            "panels": generated_panels
+            "status": "generating",
+            "message": f"Started generating {len(target_defs)} panels for page {page_num}"
         }
 
     def create_panel_placeholders(self, project_id: str, panel_ids: List[str]) -> Dict[str, Any]:
@@ -182,16 +126,15 @@ class PanelController:
             if existing:
                 res_panels.append(existing)
             else:
-                # Create placeholder
-                # Prompt needed for later? Yes, construct it now?
                 comprehensive_prompt = self._create_comprehensive_panel_prompt(panel_def, script, project.get("characters", []))
-                
-                new_panel = ComicPanelImage(
-                    panel_id=panel_id,
-                    image_url="", 
-                    thumb_url="",
-                    prompt=comprehensive_prompt
-                ).__dict__
+                new_panel = {
+                    "panel_id": panel_id,
+                    "image_url": "", 
+                    "thumb_url": "",
+                    "prompt": comprehensive_prompt,
+                    "status": "pending",
+                    "error": None
+                }
                 existing_panels.append(new_panel)
                 res_panels.append(new_panel)
 
@@ -202,22 +145,15 @@ class PanelController:
         """Start async panel generation and return immediately"""
         import threading
         
-        # 1. Update status to 'generating' immediately
-        project = self.mongo.get_project(project_id)
-        existing_panels = project.get("panels", [])
-        
-        # Find and update status
-        for i, p in enumerate(existing_panels):
-            if str(p.get("panel_id")) == str(panel_id):
-                existing_panels[i]["status"] = "generating"
-                existing_panels[i]["error"] = None
-                break
-        else:
-            # If not found (shouldn't happen for regenerate, but safeguard)
-            return {"error": "Panel not found"}
+        # 1. Update status to 'generating' immediately (Atomic)
+        try:
+            self.mongo.update_panel_status(project_id, panel_id, {
+                "status": "generating",
+                "error": None
+            })
+        except Exception:
+            return {"error": "Panel not found in project"}
             
-        self.mongo.update_project(project_id, {"panels": existing_panels})
-        
         # 2. Start background thread
         thread = threading.Thread(
             target=self._generate_panel_task,
@@ -229,20 +165,16 @@ class PanelController:
 
     def _generate_panel_task(self, project_id: str, panel_id: str, custom_prompt: str, user_id: str = None, auth_token: Optional[str] = None):
         """Background task for generation"""
+        mongo = MongoService()
         try:
-            # Create FRESH service instances for thread safety
-            mongo = MongoService()
             s3 = S3Service()
-            byteplus = BytePlusService() # Assuming stateless or thread-safe client
+            byteplus = BytePlusService()
             
             project = mongo.get_project(project_id)
             script = project.get("script", [])
-            existing_panels = project.get("panels", [])
             
             panel_def = next((p for p in script if str(p.get("panel_id")) == str(panel_id)), None)
-            if not panel_def:
-                print(f"Error: Panel def {panel_id} not found in background task")
-                return
+            if not panel_def: return
 
             # Create prompt
             base_prompt = self._create_comprehensive_panel_prompt(panel_def, script, project.get("characters", []))
@@ -254,22 +186,14 @@ class PanelController:
             img_bytes = byteplus.generate_panel_image(panel_id, final_prompt)
             image_url, thumb_url = s3.upload_image_bytes(img_bytes, category="output", filename=panel_id)
             
-            # Update DB - Read fresh copy to minimize race conditions
-            # (In a real high-concurrency app, use MongoDB array filters "panels.$.image_url")
-            project = mongo.get_project(project_id)
-            existing_panels = project.get("panels", [])
-            
-            updated_panel = None
-            for i, p in enumerate(existing_panels):
-                if str(p.get("panel_id")) == str(panel_id):
-                    existing_panels[i]["image_url"] = image_url
-                    existing_panels[i]["thumb_url"] = thumb_url
-                    existing_panels[i]["prompt"] = final_prompt
-                    existing_panels[i]["status"] = "complete"
-                    updated_panel = existing_panels[i]
-                    break
-            
-            mongo.update_project(project_id, {"panels": existing_panels})
+            # Update DB Atomically
+            mongo.update_panel_status(project_id, panel_id, {
+                "image_url": image_url,
+                "thumb_url": thumb_url,
+                "prompt": final_prompt,
+                "status": "complete",
+                "error": None
+            })
             
             # --- CREDIT DEDUCTION (SUCCESS ONLY) ---
             if user_id and Config.ENABLE_CREDIT_SYSTEM:
@@ -277,31 +201,24 @@ class PanelController:
                     credits.deduct_credits_and_log(
                         user_id=user_id,
                         amount=Config.COST_IMAGE,
-                        service="Panel Generation (Async)",
+                        service="Panel Generation",
                         resource_type="image_generation",
                         reference_id=f"{project_id}_{panel_id}",
                         metadata={"panel_id": panel_id},
                         auth_token=auth_token
                     )
-                    print(f"💰 Credits deducted for panel {panel_id}")
                 except Exception as ce:
-                    print(f"⚠️ Failed to deduct credits for {panel_id} post-success: {ce}")
+                    print(f"⚠️ Credit deduction failed for {panel_id}: {ce}")
             
             print(f"✅ Background generation complete for {panel_id}")
 
         except Exception as e:
             print(f"❌ Background generation failed for {panel_id}: {e}")
-            # Update status to error
             try:
-                mongo = MongoService()
-                project = mongo.get_project(project_id)
-                existing_panels = project.get("panels", [])
-                for i, p in enumerate(existing_panels):
-                    if str(p.get("panel_id")) == str(panel_id):
-                        existing_panels[i]["status"] = "error"
-                        existing_panels[i]["error"] = str(e)
-                        break
-                mongo.update_project(project_id, {"panels": existing_panels})
+                mongo.update_panel_status(project_id, panel_id, {
+                    "status": "error",
+                    "error": str(e)
+                })
             except:
                 pass
 

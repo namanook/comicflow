@@ -12,7 +12,7 @@ class MongoService:
     def __init__(self):
         self.client = MongoClient(
             Config.MONGO_URI,
-            serverSelectionTimeoutMS=30000,  # 30 second timeout (increased from 5s)
+            serverSelectionTimeoutMS=30000,  # 30 second timeout
             connectTimeoutMS=30000,
             socketTimeoutMS=30000
         )
@@ -49,6 +49,26 @@ class MongoService:
 
     def update_project(self, project_id: str, update: Dict[str, Any]):
         self.projects.update_one({"_id": ObjectId(project_id.strip())}, {"$set": update})
+
+    def update_character_status(self, project_id: str, character_id: str, update_fields: Dict[str, Any]):
+        """Atomic update for a specific character in the array."""
+        query = {
+            "_id": ObjectId(project_id.strip()),
+            "characters.character_id": character_id
+        }
+        # Build the $set operation for array elements
+        set_op = {f"characters.$.{k}": v for k, v in update_fields.items()}
+        self.projects.update_one(query, {"$set": set_op})
+
+    def update_panel_status(self, project_id: str, panel_id: str, update_fields: Dict[str, Any]):
+        """Atomic update for a specific panel in the array."""
+        query = {
+            "_id": ObjectId(project_id.strip()),
+            "panels.panel_id": panel_id
+        }
+        # Build the $set operation for array elements
+        set_op = {f"panels.$.{k}": v for k, v in update_fields.items()}
+        self.projects.update_one(query, {"$set": set_op})
 
     def append_chat(self, project_id: str, message: Dict[str, Any]):
         message["project_id"] = ObjectId(project_id.strip())
