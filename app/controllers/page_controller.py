@@ -162,6 +162,23 @@ class PageController:
                 })
                 return
             
+            # 🔒 VALIDATE: Check all panels are complete
+            incomplete_panels = []
+            for p in panels:
+                if p.get("status") != "complete":
+                    incomplete_panels.append(p.get("panel_id", "unknown"))
+                elif not p.get("image_url"):
+                    incomplete_panels.append(f"{p.get('panel_id', 'unknown')} (no image)")
+            
+            if incomplete_panels:
+                error_msg = f"Cannot generate PDF: {len(incomplete_panels)} panel(s) not ready: {', '.join(incomplete_panels[:5])}"
+                print(f"❌ PDF validation failed: {error_msg}")
+                mongo.update_project(project_id, {
+                    "pdf_status": "error",
+                    "pdf_error": error_msg
+                })
+                return
+            
             # Generate PDF (same logic as layout_and_stitch)
             pages: List[PageLayout] = []
             total_pages = math.ceil(len(panels) / 4)
@@ -194,47 +211,59 @@ class PageController:
                 page_panel_ids = []
                 
                 for i, p in enumerate(subset):
-                    row, col = i // cols, i % cols
-                    x, y = col * cell_w, height - (row + 1) * cell_h
-                    
-                    resp = requests.get(p["image_url"])
-                    img_bytes = BytesIO(resp.content)
-                    img = Image.open(img_bytes)
-                    img.thumbnail((cell_w, cell_h))
-                    temp = BytesIO()
-                    img.save(temp, format="PNG")
-                    temp.seek(0)
-                    from reportlab.lib.utils import ImageReader
-                    c.drawImage(ImageReader(temp), x, y, width=img.width, height=img.height)
-                    
-                    # Add dialogue box
-                    script = project.get("script", [])
-                    dialogue = ""
-                    for sp in script:
-                        if sp.get("panel_id") == p["panel_id"]:
-                            dialogue = sp.get("dialogue", "")
-                            break
-                    
-                    if dialogue:
-                        import textwrap
-                        d_lines = textwrap.wrap(dialogue, width=25)
-                        line_height = 12
-                        box_h = len(d_lines) * line_height + 10
-                        box_w = 160
-                        bx, by = x + 20, y + img.height - box_h - 20
+                    try:
+                        row, col = i // cols, i % cols
+                        x, y = col * cell_w, height - (row + 1) * cell_h
                         
-                        c.setFillColorRGB(1, 1, 1)
-                        c.setStrokeColorRGB(0, 0, 0)
-                        c.roundRect(bx, by, box_w, box_h, 5, fill=1, stroke=1)
+                        # Fetch panel image with timeout
+                        resp = requests.get(p["image_url"], timeout=30)
+                        if resp.status_code != 200:
+                            print(f"⚠️ Failed to fetch panel {p['panel_id']}: HTTP {resp.status_code}")
+                            continue
+                            
+                        img_bytes = BytesIO(resp.content)
+                        img = Image.open(img_bytes)
+                        img.thumbnail((cell_w, cell_h))
+                        temp = BytesIO()
+                        img.save(temp, format="PNG")
+                        temp.seek(0)
+                        from reportlab.lib.utils import ImageReader
+                        c.drawImage(ImageReader(temp), x, y, width=img.width, height=img.height)
                         
-                        c.setFillColorRGB(0, 0, 0)
-                        c.setFont("Helvetica", 10)
-                        ty = by + box_h - 15
-                        for line in d_lines:
-                            c.drawString(bx + 5, ty, line)
-                            ty -= line_height
+                        # Add dialogue box
+                        script = project.get("script", [])
+                        dialogue = ""
+                        for sp in script:
+                            if sp.get("panel_id") == p["panel_id"]:
+                                dialogue = sp.get("dialogue", "")
+                                break
+                        
+                        if dialogue:
+                            import textwrap
+                            d_lines = textwrap.wrap(dialogue, width=25)
+                            line_height = 12
+                            box_h = len(d_lines) * line_height + 10
+                            box_w = 160
+                            bx, by = x + 20, y + img.height - box_h - 20
+                            
+                            c.setFillColorRGB(1, 1, 1)
+                            c.setStrokeColorRGB(0, 0, 0)
+                            c.roundRect(bx, by, box_w, box_h, 5, fill=1, stroke=1)
+                            
+                            c.setFillColorRGB(0, 0, 0)
+                            c.setFont("Helvetica", 10)
+                            ty = by + box_h - 15
+                            for line in d_lines:
+                                c.drawString(bx + 5, ty, line)
+                                ty -= line_height
+                        
+                        page_panel_ids.append(p["panel_id"])
                     
-                    page_panel_ids.append(p["panel_id"])
+                    except Exception as e:
+                        print(f"❌ Error adding panel {p.get('panel_id', 'unknown')} to PDF: {e}")
+                        # Continue with next panel instead of failing entire PDF
+                        continue
+
                 
                 c.showPage()
                 pages.append(PageLayout(page_number=page_num, panel_ids=page_panel_ids).__dict__)
