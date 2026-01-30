@@ -27,29 +27,34 @@ class PageController:
         c = canvas.Canvas(buf, pagesize=A4)
         width, height = A4
         
+        # Tracking physical page numbers (including cover)
+        current_physical_page = 1
+        
         # --- Add Cover Page ---
         cover = project.get("cover")
         if cover and cover.get("image_url"):
             try:
-                resp = requests.get(cover["image_url"])
+                # ✅ Robust: Added timeout and status check
+                resp = requests.get(cover["image_url"], timeout=30)
                 if resp.status_code == 200:
                     img_bytes = BytesIO(resp.content)
                     img = Image.open(img_bytes)
                     
-                    # Resize to fit A4 (keep aspect ratio or fill?)
-                    # Covers are usually full bleed. Let's fill.
+                    # Resize to fit A4
                     iw, ih = img.size
-                    aspect = iw / ih
                     
                     # Draw full page
                     from reportlab.lib.utils import ImageReader
                     c.drawImage(ImageReader(img_bytes), 0, 0, width=width, height=height)
                     c.showPage()
+                    current_physical_page += 1
             except Exception as e:
                 print(f"Error adding cover to PDF: {e}")
 
         index = 0
-        for page_num in range(1, total_pages + 1):
+        for _ in range(total_pages):
+            subset = panels[index:index+panels_per_page]
+            index += panels_per_page
             subset = panels[index:index+panels_per_page]
             index += panels_per_page
 
@@ -113,7 +118,8 @@ class PageController:
                 page_panel_ids.append(p["panel_id"])
 
             c.showPage()
-            pages.append(PageLayout(page_number=page_num, panel_ids=page_panel_ids).__dict__)
+            pages.append(PageLayout(page_number=current_physical_page, panel_ids=page_panel_ids).__dict__)
+            current_physical_page += 1
 
         c.save()
         buf.seek(0)
@@ -187,22 +193,27 @@ class PageController:
             c = canvas.Canvas(buf, pagesize=A4)
             width, height = A4
             
+            # Tracking physical page numbers (including cover)
+            current_physical_page = 1
+            
             # Add cover page
             cover = project.get("cover")
             if cover and cover.get("image_url"):
                 try:
-                    resp = requests.get(cover["image_url"])
+                    # ✅ Robust: Added timeout and status check
+                    resp = requests.get(cover["image_url"], timeout=30)
                     if resp.status_code == 200:
                         img_bytes = BytesIO(resp.content)
                         from reportlab.lib.utils import ImageReader
                         c.drawImage(ImageReader(img_bytes), 0, 0, width=width, height=height)
                         c.showPage()
+                        current_physical_page += 1
                 except Exception as e:
                     print(f"Error adding cover to PDF: {e}")
             
             # Add panel pages
             index = 0
-            for page_num in range(1, total_pages + 1):
+            for _ in range(total_pages):
                 subset = panels[index:index+4]
                 index += 4
                 
@@ -266,7 +277,8 @@ class PageController:
 
                 
                 c.showPage()
-                pages.append(PageLayout(page_number=page_num, panel_ids=page_panel_ids).__dict__)
+                pages.append(PageLayout(page_number=current_physical_page, panel_ids=page_panel_ids).__dict__)
+                current_physical_page += 1
             
             c.save()
             buf.seek(0)
