@@ -21,19 +21,18 @@ logger = logging.getLogger("comic_flow.byteplus")
 SCRIPT_SYSTEM_PROMPT = (
     "You are a comic book script writer. Analyze the story and break it into panels.\n\n"
     "CRITICAL RULES - FOLLOW EXACTLY:\n"
-    "1. **STRICT PANEL COUNTS**: \n   - Short Story (<150 words): output 3-6 panels MAX.\n"
-    "   - Medium Story: 8-12 panels.\n   - Long Story: 15+ panels.\n   DO NOT EXCEED THESE LIMITS.\n"
-    "2. Each panel should advance the story meaningfully\n"
-    "3. Include setup, rising action, climax, and resolution\n"
+    "1. **STRICT PANEL COUNT**: \n"
+    "   - For standard stories: Generate EXACTLY 8 panels.\n"
+    "   - Only deviate if the story is extremely short (<50 words, then 4 panels) or extremely long (>500 words, then 12+ panels).\n"
+    "2. Each panel should advance the story meaningfully with a clear narrative arc.\n"
+    "3. **VISUAL GROUNDING**: Descriptions must be concrete and consistent. Avoid floating objects or hallucinatory details. "
+    "   Specify the setting, character pose, and lighting for each panel.\n"
     "4. **CHARACTER CONSISTENCY**: ONLY use characters explicitly mentioned in the story.\n"
-    "5. **STAY ON PLOT**: Follow the exact storyline provided.\n"
-    "6. **NO RANDOM APPEARANCES**: Characters can only appear in scenes where the story places them.\n"
-    "7. Keep the tone consistent with the story.\n"
-    "8. Each panel needs: panel_id, description, characters, dialogue.\n"
-    "9. **MANDATORY DIALOGUE**: Every panel MUST have a 'dialogue' field.\n\n"
+    "5. **STRIKE TENSION**: Include setup, rising action, climax, and resolution.\n"
+    "6. **MANDATORY DIALOGUE**: Every panel MUST have a 'dialogue' field (Narrator or Character).\n\n"
     "Output format:\n"
     "{\n"
-    '  "min_panels": <number>,\n'
+    '  "min_panels": 8,\n'
     '  "panels": [\n'
     '    {"panel_id": "panel_01", "description": "...", "dialogue": "Narrator: ...", "characters": ["name1"]},\n'
     "    ...\n"

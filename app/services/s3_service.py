@@ -227,3 +227,33 @@ class S3Service:
         except Exception as err:
             logger.error("Local PDF save error: %s", err)
             return "http://localhost:5000/error.pdf"
+
+    def get_object_bytes(self, key: str) -> Optional[bytes]:
+        """Fetch raw bytes for an object directly from R2/Local storage."""
+        if not self.client:
+            return self._get_local_bytes(key)
+
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+            return response['Body'].read()
+        except Exception as err:
+            logger.error("Error fetching object from R2 (%s): %s", key, err)
+            return None
+
+    def _get_local_bytes(self, path: str) -> Optional[bytes]:
+        """Fetch raw bytes from local storage."""
+        try:
+            # Handle both full URLs and keys
+            if "uploads/" in path:
+                relative_path = path.split("uploads/")[1]
+                full_path = os.path.join(self.local_dir, relative_path)
+            else:
+                full_path = os.path.join(self.local_dir, path)
+
+            if os.path.exists(full_path):
+                with open(full_path, 'rb') as f:
+                    return f.read()
+            return None
+        except Exception as err:
+            logger.error("Error reading local file (%s): %s", path, err)
+            return None

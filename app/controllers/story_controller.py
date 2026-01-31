@@ -18,10 +18,10 @@ class StoryController:
             "You are a master storyteller for comic books. The user gives you a brief concept. "
             "Your task: Expand it into a complete, compelling story with:\n"
             "- A clear BEGINNING (setup, introduce protagonist and world)\n"
-            "- A rich MIDDLE (conflict, challenges, character development)\n"
-            "- A satisfying ENDING (resolution, transformation)\n\n"
-            "Make it concise (1-2 paragraphs, <200 words). Focus on key visual moments. "
-            "This story will become a comic book, so think in terms of scenes and action. "
+            "- A rich MIDDLE (conflict, challenges, character discovery, and high stakes)\n"
+            "- A satisfying ENDING (resolution, transformation, and impact)\n\n"
+            "Make it descriptive and engaging (target 200-250 words). Focus on key visual moments and emotional depth. "
+            "This story will become an 8-panel comic book, so ensure there are enough distinct scenes. "
             "Output only the story text, no JSON or formatting."
         )
         
@@ -112,8 +112,9 @@ class StoryController:
 
         system_prompt = (
             "You are a creative storyteller. The user gives you a 1-2 line concept. "
-            "Expand it into a compelling, concise story (1-2 paragraphs max, <200 words). "
-            "Make it vivid, engaging, and visual. Output only the story text, no JSON."
+            "Expand it into a compelling, descriptive story (target 200-250 words). "
+            "Ensure the narrative is meaningful, with depth and character discovery. "
+            "Make it vivid and visually rich for comic adaptation. Output only the story text."
         )
         
         try:

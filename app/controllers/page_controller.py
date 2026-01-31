@@ -14,6 +14,15 @@ class PageController:
         self.mongo = MongoService()
         self.s3 = S3Service()
 
+    def _extract_r2_key(self, url: str) -> str:
+        """Extract the R2 object key from a public URL or return as-is if already a key."""
+        if not url:
+            return ""
+        if "uploads/" in url:
+            # Splits at "uploads/" and takes everything after (including uploads/)
+            return "uploads/" + url.split("uploads/")[1].split("?")[0]
+        return url
+
     def layout_and_stitch(self, project_id: str, panels_per_page: int = 4) -> Dict[str, Any]:
         project = self.mongo.get_project(project_id)
         panels = project.get("panels", [])
@@ -34,16 +43,11 @@ class PageController:
         cover = project.get("cover")
         if cover and cover.get("image_url"):
             try:
-                # ✅ Robust: Added timeout and status check
-                resp = requests.get(cover["image_url"], timeout=30)
-                if resp.status_code == 200:
-                    img_bytes = BytesIO(resp.content)
-                    img = Image.open(img_bytes)
-                    
-                    # Resize to fit A4
-                    iw, ih = img.size
-                    
-                    # Draw full page
+                # ✅ Robust: Fetch directly from R2 to bypass Cloudflare 403
+                key = self._extract_r2_key(cover["image_url"])
+                img_data = self.s3.get_object_bytes(key)
+                if img_data:
+                    img_bytes = BytesIO(img_data)
                     from reportlab.lib.utils import ImageReader
                     c.drawImage(ImageReader(img_bytes), 0, 0, width=width, height=height)
                     c.showPage()
@@ -53,8 +57,6 @@ class PageController:
 
         index = 0
         for _ in range(total_pages):
-            subset = panels[index:index+panels_per_page]
-            index += panels_per_page
             subset = panels[index:index+panels_per_page]
             index += panels_per_page
 
@@ -70,15 +72,39 @@ class PageController:
                 x = col * cell_w
                 y = height - (row + 1) * cell_h
 
-                resp = requests.get(p["image_url"])
-                img_bytes = BytesIO(resp.content)
+                # ✅ Robust: Fetch directly from R2 to bypass Cloudflare 403
+                key = self._extract_r2_key(p.get("image_url", ""))
+                img_data = self.s3.get_object_bytes(key)
+                
+                if not img_data:
+                    print(f"⚠️ Failed to fetch panel {p.get('panel_id')} from R2 key: {key}")
+                    continue
+                    
+                img_bytes = BytesIO(img_data)
                 img = Image.open(img_bytes)
-                img.thumbnail((cell_w, cell_h))
+                # Draw image (center within cell with padding)
+                padding = 20
+                max_w = cell_w - (padding * 2)
+                max_h = cell_h - (padding * 2)
+                
+                # Use Image.thumbnail to get fit size while maintaining aspect ratio
+                img.thumbnail((max_w, max_h))
+                
+                # Center placement
+                ix = x + (cell_w - img.width) / 2
+                iy = y + (cell_h - img.height) / 2
+                
                 temp = BytesIO()
                 img.save(temp, format="PNG")
                 temp.seek(0)
                 from reportlab.lib.utils import ImageReader
-                c.drawImage(ImageReader(temp), x, y, width=img.width, height=img.height)
+                
+                # Draw subtle border
+                c.setStrokeColorRGB(0.8, 0.8, 0.8)
+                c.setLineWidth(0.5)
+                c.rect(ix-1, iy-1, img.width+2, img.height+2, stroke=1, fill=0)
+                
+                c.drawImage(ImageReader(temp), ix, iy, width=img.width, height=img.height)
 
                 # --- Draw Dialogue Box ---
                 # Find dialogue from script
@@ -200,10 +226,11 @@ class PageController:
             cover = project.get("cover")
             if cover and cover.get("image_url"):
                 try:
-                    # ✅ Robust: Added timeout and status check
-                    resp = requests.get(cover["image_url"], timeout=30)
-                    if resp.status_code == 200:
-                        img_bytes = BytesIO(resp.content)
+                    # ✅ Robust: Fetch directly from R2 to bypass Cloudflare 403
+                    key = self._extract_r2_key(cover["image_url"])
+                    img_data = s3.get_object_bytes(key)
+                    if img_data:
+                        img_bytes = BytesIO(img_data)
                         from reportlab.lib.utils import ImageReader
                         c.drawImage(ImageReader(img_bytes), 0, 0, width=width, height=height)
                         c.showPage()
@@ -226,20 +253,38 @@ class PageController:
                         row, col = i // cols, i % cols
                         x, y = col * cell_w, height - (row + 1) * cell_h
                         
-                        # Fetch panel image with timeout
-                        resp = requests.get(p["image_url"], timeout=30)
-                        if resp.status_code != 200:
-                            print(f"⚠️ Failed to fetch panel {p['panel_id']}: HTTP {resp.status_code}")
+                        # ✅ Robust: Fetch directly from R2 to bypass Cloudflare 403
+                        key = self._extract_r2_key(p.get("image_url", ""))
+                        img_data = s3.get_object_bytes(key)
+                        
+                        if not img_data:
+                            print(f"⚠️ Failed to fetch panel {p.get('panel_id')} from R2 key: {key}")
                             continue
                             
-                        img_bytes = BytesIO(resp.content)
+                        img_bytes = BytesIO(img_data)
                         img = Image.open(img_bytes)
-                        img.thumbnail((cell_w, cell_h))
+                        # Draw image (center within cell with padding)
+                        padding = 20
+                        max_w = cell_w - (padding * 2)
+                        max_h = cell_h - (padding * 2)
+                        
+                        img.thumbnail((max_w, max_h))
+                        
+                        # Center placement
+                        ix = x + (cell_w - img.width) / 2
+                        iy = y + (cell_h - img.height) / 2
+                        
                         temp = BytesIO()
                         img.save(temp, format="PNG")
                         temp.seek(0)
                         from reportlab.lib.utils import ImageReader
-                        c.drawImage(ImageReader(temp), x, y, width=img.width, height=img.height)
+                        
+                        # Draw subtle border
+                        c.setStrokeColorRGB(0.8, 0.8, 0.8)
+                        c.setLineWidth(0.5)
+                        c.rect(ix-1, iy-1, img.width+2, img.height+2, stroke=1, fill=0)
+                        
+                        c.drawImage(ImageReader(temp), ix, iy, width=img.width, height=img.height)
                         
                         # Add dialogue box
                         script = project.get("script", [])
