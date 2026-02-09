@@ -105,16 +105,30 @@ X-Session-Token: <jwt_token>
 
 The Comic Flow API uses a **"Success-Only"** credit model. Users are only charged when AI content is successfully generated and delivered to storage.
 
-### 1. Credit Costs
+### 1. Dynamic Credit Costs
+
+> [!IMPORTANT]
+> **Do NOT hardcode credit costs** in your Flutter app. Always fetch current pricing from the API to ensure your UI shows accurate costs.
+
+**Default Costs** (as of latest deployment):
+
 | Operation | Cost (Credits) | Deduction Logic | Resource Type |
 |-----------|----------------|----------------|---------------|
 | **Story Generation** | 40 | Deducted after story creation | `story_generation` |
 | **Story Refinement** | 40 | Deducted after successful edit | `story_refinement` |
 | **Script Generation** | 40 | Deducted after script creation | `script_generation` |
 | **Script Refinement** | 40 | Deducted after successful edit | `script_refinement` |
-| **Character Image** | 1000 | **Success-Only**: After R2 Upload | `image_generation` |
-| **Panel Image** | 1000 | **Success-Only**: After R2 Upload | `image_generation` |
-| **Comic Cover** | 1000 | **Success-Only**: After R2 Upload | `image_generation` |
+| **Character Image** | **Dynamic** | **Success-Only**: After R2 Upload | `image_generation` |
+| **Panel Image** | **Dynamic** | **Success-Only**: After R2 Upload | `image_generation` |
+| **Comic Cover** | **Dynamic** | **Success-Only**: After R2 Upload | `image_generation` |
+
+**How to Fetch Current Costs:**
+```dart
+// Fetch costs when app launches or before showing cost-related UI
+final costs = await comicApi.getCreditCosts();
+final characterCost = costs['character_image']; // e.g., 1000
+final panelCost = costs['panel_image'];         // e.g., 1000
+```
 
 ### 2. Implementation Flow (Atomic Postgres)
 The credit system is now integrated directly into the backend using **PostgreSQL** with Row-Level Locking. This ensures 100% accurate balance tracking and prevents double-spending.
@@ -136,15 +150,62 @@ sequenceDiagram
     API-->>App: Return Story (Success)
 ```
 
-### 3. Success-Only Deductions
-- **Image Generation**: For **Character**, **Panel**, and **Cover** generation, credits are deducted ONLY after the image is successfully uploaded to R2 Cloud Storage.
-- **Fail-Safe**: If the AI detects sensitive content or the cloud upload fails, **no credits are deducted**. 
-- **Retry Logic**: If you encounter a 402 error, the frontend should immediately prompt the user to top-up, as the API performs an upfront balance check before initiating heavy AI tasks.
+### 3. Success-Only Deductions for Images
 
-### 11. Credit Balance
-Check current user balance and service costs.
+> [!WARNING]
+> The billing model for **Character**, **Panel**, and **Cover** images is **Success-Only**. This is different from Story/Script generation.
 
-**Endpoint**: `GET /credits/balance`
+**How It Works:**
+1. **Upfront Check**: API checks if user has sufficient credits BEFORE starting generation
+2. **Generation**: AI generates the image in background
+3. **Upload**: Image is uploaded to R2 Cloud Storage
+4. **Deduction**: Credits are deducted ONLY if upload succeeds
+5. **Transaction**: A ledger entry is created with source `"Comic Flow"`
+
+**Fail-Safe Guarantees:**
+- ❌ **AI Failure** → No charge (image generation failed)
+- ❌ **Sensitive Content** → No charge (blocked by safety filters)
+- ❌ **Upload Failure** → No charge (R2 storage error)
+- ✅ **Success** → Credits deducted, transaction logged
+
+**Flutter Implementation:**
+```dart
+// 1. Check balance before showing "Generate" button
+final balance = await comicApi.getBalance();
+final cost = balance['costs']['character_image'];
+
+if (balance['credits'] < cost) {
+  // Show "Top-up Credits" button instead
+  return;
+}
+
+// 2. Initiate generation (API checks again server-side)
+try {
+  await comicApi.generateCharacter(projectId, characterId);
+  // Poll status until complete
+} on InsufficientCreditsException {
+  // Race condition: another operation consumed credits
+  showTopUpDialog();
+}
+```
+
+**402 Error Handling:**
+If you encounter a `402 Payment Required` error:
+```json
+{
+  "success": false,
+  "message": "Insufficient credits",
+  "required": 1000,
+  "available": 50,
+  "error_code": "INSUFFICIENT_CREDITS"
+}
+```
+Immediately prompt the user to top-up their account.
+
+### 4. Fetching Credit Balance and Costs
+
+#### Get Balance (includes costs)
+**Endpoint**: `GET /api/v1/credits/balance`
 
 **Response** (200):
 ```json
@@ -160,10 +221,37 @@ Check current user balance and service costs.
 }
 ```
 
-### 12. Credit Costs
-Retrieve all current service costs (useful for UI dialogs).
+**Flutter Example:**
+```dart
+class CreditBalance {
+  final int credits;
+  final String userId;
+  final Map<String, int> costs;
 
-**Endpoint**: `GET /credits/costs`
+  CreditBalance({required this.credits, required this.userId, required this.costs});
+
+  factory CreditBalance.fromJson(Map<String, dynamic> json) {
+    return CreditBalance(
+      credits: json['credits'],
+      userId: json['user_id'],
+      costs: Map<String, int>.from(json['costs']),
+    );
+  }
+}
+
+// In your API service
+Future<CreditBalance> getBalance() async {
+  final response = await http.get(
+    Uri.parse('$baseUrl/credits/balance'),
+    headers: _authHeaders,
+  );
+  _handleError(response);
+  return CreditBalance.fromJson(jsonDecode(response.body));
+}
+```
+
+#### Get Costs Only
+**Endpoint**: `GET /api/v1/credits/costs`
 
 **Response** (200):
 ```json
@@ -173,6 +261,38 @@ Retrieve all current service costs (useful for UI dialogs).
   "character_image": 1000,
   "panel_image": 1000,
   "image_generation": 1000
+}
+```
+
+**Flutter Example:**
+```dart
+Future<Map<String, int>> getCreditCosts() async {
+  final response = await http.get(
+    Uri.parse('$baseUrl/credits/costs'),
+    headers: _authHeaders,
+  );
+  _handleError(response);
+  return Map<String, int>.from(jsonDecode(response.body));
+}
+```
+
+**Best Practice:**
+```dart
+// Store costs in your state management (Provider, Riverpod, etc.)
+class CreditService extends ChangeNotifier {
+  Map<String, int>? _costs;
+  int? _balance;
+
+  Future<void> loadCosts() async {
+    final balanceData = await comicApi.getBalance();
+    _balance = balanceData.credits;
+    _costs = balanceData.costs;
+    notifyListeners();
+  }
+
+  int getCharacterCost() => _costs?['character_image'] ?? 1000; // fallback
+  int getPanelCost() => _costs?['panel_image'] ?? 1000;
+  bool canAfford(String operation) => (_balance ?? 0) >= (_costs?[operation] ?? 0);
 }
 ```
 
@@ -944,7 +1064,10 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
-### 8. Generate Character (Async)
+### 8. Generate Character (Async + Credit-Aware)
+
+> [!IMPORTANT]
+> Character generation uses **Success-Only Billing**. Credits are checked upfront but deducted ONLY after successful R2 upload.
 
 **Endpoint**: `POST /api/v1/characters/generate-single/{project_id}`
 
@@ -968,6 +1091,178 @@ Authorization: Bearer sess_NWZhZmEx...
   "message": "Character generation started"
 }
 ```
+
+**Response** (402 - Insufficient Credits):
+```json
+{
+  "error": "Insufficient credits",
+  "required": 1000,
+  "available": 50,
+  "needed_per_character": 1000
+}
+```
+
+**Complete Flutter Implementation:**
+```dart
+class CharacterGenerationService {
+  final ComicApiService _api;
+  final CreditService _creditService;
+
+  CharacterGenerationService(this._api, this._creditService);
+
+  /// Shows confirmation dialog with dynamic cost, then generates character
+  Future<void> generateCharacterWithConfirmation(
+    BuildContext context,
+    String projectId,
+    String characterId,
+  ) async {
+    // 1. Fetch current balance and costs
+    final balance = await _api.getBalance();
+    final cost = balance.costs['character_image'] ?? 1000;
+    
+    // 2. Check affordability
+    if (balance.credits < cost) {
+      _showInsufficientCreditsDialog(context, cost, balance.credits);
+      return;
+    }
+    
+    // 3. Show confirmation dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Generate Character Image'),
+        content: Text(
+          'This will cost $cost credits.\\n'
+          'Your balance: ${balance.credits} credits\\n\\n'
+          'Character: $characterId',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Generate ($cost credits)'),
+          ),
+        ],
+      ),
+    );
+    
+    if (confirmed != true) return;
+    
+    // 4. Initiate generation
+    try {
+      await _api.generateCharacter(projectId, characterId);
+      
+      // 5. Start polling for status
+      _pollCharacterStatus(context, projectId, characterId);
+      
+    } on InsufficientCreditsException catch (e) {
+      // Race condition: another operation consumed credits
+      _showInsufficientCreditsDialog(context, cost, e.available);
+    } catch (e) {
+      // Show generic error
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to start generation: $e')),
+      );
+    }
+  }
+
+  /// Polls character status until complete or error
+  Future<void> _pollCharacterStatus(
+    BuildContext context,
+    String projectId,
+    String characterId,
+  ) async {
+    const maxAttempts = 60; // 5 minutes max (5s intervals)
+    
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      await Future.delayed(Duration(seconds: 5));
+      
+      try {
+        final status = await _api.getCharacterStatus(projectId, characterId);
+        
+        if (status.status == 'complete') {
+          // ✅ Success: Credits were deducted, image is ready
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('✅ Character generated successfully!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          
+          // Refresh balance to show updated credits
+          await _creditService.loadCosts();
+          return;
+        }
+        
+        if (status.status == 'error') {
+          // ❌ Error: No credits were deducted
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Error: ${status.error ?? "Unknown error"}'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+        
+        // Still generating...
+        
+      } catch (e) {
+        print('Polling error: $e');
+        // Continue polling
+      }
+    }
+    
+    // Timeout
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Timeout: Check character status manually')),
+    );
+  }
+
+  void _showInsufficientCreditsDialog(
+    BuildContext context,
+    int required,
+    int available,
+  ) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Insufficient Credits'),
+        content: Text(
+          'Required: $required credits\\n'
+          'Available: $available credits\\n'
+          'Needed: ${required - available} more credits',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              // Navigate to top-up page
+              Navigator.pushNamed(context, '/topup');
+            },
+            child: Text('Top-up Credits'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+```
+
+**Key Points:**
+- \u2705 **Dynamic Cost**: Always fetches current price from API
+- \u2705 **Upfront Check**: Validates balance before generation
+- \u2705 **Success-Only**: Credits deducted only after R2 upload succeeds
+- \u2705 **Atomic Status**: Backend uses atomic updates (no race conditions)
+- \u2705 **Polling**: Frontend polls status until completion
+- \u2705 **Error Handling**: Proper 402 error handling with top-up flow
 
 ---
 
@@ -1018,49 +1313,11 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
-### 11. Generate All Panels
+### 11. Generate Cover (Credit-Aware)
 
-**Endpoint**: `POST /api/v1/panels/generate/{project_id}`
-
-**Request Headers**:
-```
-Authorization: Bearer sess_NWZhZmEx...
-```
-
-**Response** (200):
-```json
-{
-  "project_id": "69452c2fb9a5cde5f8a59c7d",
-  "panels": [...],
-  "status": "generating",
-  "message": "Started generating 12 panels in background"
-}
-```
-
----
-
-### 12. Check Panel Status
-
-**Endpoint**: `GET /api/v1/panels/status/{project_id}/{panel_id}`
-
-**Request Headers**:
-```
-Authorization: Bearer sess_NWZhZmEx...
-```
-
-**Response (Complete)**:
-```json
-{
-  "panel_id": "panel_01",
-  "status": "complete",
-  "image_url": "https://pub-xxx.r2.dev/uploads/2025-12-19/output/143020_panel_01.png",
-  "thumb_url": "https://pub-xxx.r2.dev/uploads/2025-12-19/thumbnails/143020_panel_01_thumb.png"
-}
-```
-
----
-
-### 13. Generate Cover
+> [!IMPORTANT]
+> Cover generation uses **Success-Only Billing**. A credit check is performed upfront, but deduction happens ONLY after successful R2 upload.
+> The cover image is automatically integrated as the **FIRST PAGE** of your comic PDF.
 
 **Endpoint**: `POST /api/v1/cover/generate/{project_id}`
 
@@ -1073,7 +1330,7 @@ Authorization: Bearer sess_NWZhZmEx...
 **Request Body (Optional)**:
 ```json
 {
-  "prompt": "Epic superhero cover with dramatic lighting"
+  "prompt": "Epic superhero cover with dramatic lighting, title: THE GUARDIAN"
 }
 ```
 
@@ -1087,7 +1344,7 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
-### 14. Check Cover Status
+### 12. Check Cover Status
 
 **Endpoint**: `GET /api/v1/cover/status/{project_id}`
 
@@ -1108,7 +1365,328 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
-### 15. Generate PDF
+### 13. Approve Cover
+
+**Endpoint**: `POST /api/v1/cover/approve/{project_id}`
+
+**Request Headers**:
+```
+Authorization: Bearer sess_NWZhZmEx...
+```
+
+**Response** (200):
+```json
+{
+  "status": "approved"
+}
+```
+
+---
+
+### 14. Generate All Panels (Batch + Credit-Aware)
+
+> [!IMPORTANT]
+> Panel generation uses **Success-Only Billing**. Each panel is checked upfront but charged individually ONLY after successful R2 upload.
+
+**Endpoint**: `POST /api/v1/panels/generate/{project_id}`
+
+**Request Headers**:
+```
+Authorization: Bearer sess_NWZhZmEx...
+```
+
+**Response** (200):
+```json
+{
+  "project_id": "69452c2fb9a5cde5f8a59c7d",
+  "panels": [...],
+  "status": "generating",
+  "message": "Started generating 12 panels in background"
+}
+```
+
+**Response** (402 - Insufficient Credits):
+```json
+{
+  "error": "Insufficient credits",
+  "required": 12000,
+  "available": 5000,
+  "needed_per_panel": 1000,
+  "panel_count": 12
+}
+```
+
+**Complete Flutter Implementation:**
+```dart
+class PanelGenerationService {
+  final ComicApiService _api;
+  final CreditService _creditService;
+
+  PanelGenerationService(this._api, this._creditService);
+
+  /// Generate all panels for a project with credit confirmation
+  Future<void> generateAllPanelsWithConfirmation(
+    BuildContext context,
+    String projectId,
+    int panelCount,
+  ) async {
+    // 1. Fetch costs
+    final balance = await _api.getBalance();
+    final costPerPanel = balance.costs['panel_image'] ?? 1000;
+    final totalCost = panelCount * costPerPanel;
+    
+    // 2. Check affordability
+    if (balance.credits < totalCost) {
+      _showInsufficientCreditsDialog(
+        context,
+        totalCost,
+        balance.credits,
+        panelCount,
+        costPerPanel,
+      );
+      return;
+    }
+    
+    // 3. Show confirmation
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Generate $panelCount Panels'),
+        content: Text(
+          'Total cost: $totalCost credits\\n'
+          '($costPerPanel per panel × $panelCount panels)\\n\\n'
+          'Your balance: ${balance.credits} credits\\n'
+          'After generation: ${balance.credits - totalCost} credits remaining',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Generate All ($totalCost credits)'),
+          ),
+        ],
+      ),
+    );
+    
+    if (confirmed != true) return;
+    
+    // 4. Initiate batch generation
+    try {
+      await _api.generateAllPanels(projectId);
+      
+      // 5. Show progress dialog and poll
+      _showPanelGenerationProgress(context, projectId, panelCount);
+      
+    } on InsufficientCreditsException catch (e) {
+      _showInsufficientCreditsDialog(
+        context,
+        totalCost,
+        e.available,
+        panelCount,
+        costPerPanel,
+      );
+    }
+  }
+
+  /// Shows progress dialog and polls all panels
+  Future<void> _showPanelGenerationProgress(
+    BuildContext context,
+    String projectId,
+    int totalPanels,
+  ) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PanelProgressDialog(
+        projectId: projectId,
+        totalPanels: totalPanels,
+        apiService: _api,
+        creditService: _creditService,
+      ),
+    );
+  }
+
+  void _showInsufficientCreditsDialog(
+    BuildContext context,
+    int required,
+    int available,
+    int panelCount,
+    int costPerPanel,
+  ) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Insufficient Credits'),
+        content: Text(
+          'Required: $required credits ($costPerPanel × $panelCount)\\n'
+          'Available: $available credits\\n'
+          'Needed: ${required - available} more credits',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.pushNamed(context, '/topup');
+            },
+            child: Text('Top-up Credits'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Progress dialog that polls all panels concurrently
+class PanelProgressDialog extends StatefulWidget {
+  final String projectId;
+  final int totalPanels;
+  final ComicApiService apiService;
+  final CreditService creditService;
+
+  const PanelProgressDialog({
+    required this.projectId,
+    required this.totalPanels,
+    required this.apiService,
+    required this.creditService,
+  });
+
+  @override
+  _PanelProgressDialogState createState() => _PanelProgressDialogState();
+}
+
+class _PanelProgressDialogState extends State<PanelProgressDialog> {
+  int completedPanels = 0;
+  int failedPanels = 0;
+  bool isDone = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pollAllPanels();
+  }
+
+  Future<void> _pollAllPanels() async {
+    // Fetch project to get panel IDs
+    final project = await widget.apiService.getProject(widget.projectId);
+    final panelIds = project.panels
+        .map((p) => p.panelId)
+        .toList();
+
+    // Poll each panel concurrently
+    await Future.wait(
+      panelIds.map((panelId) => _pollSinglePanel(panelId)),
+    );
+
+    // Refresh credit balance
+    await widget.creditService.loadCosts();
+
+    setState(() => isDone = true);
+  }
+
+  Future<void> _pollSinglePanel(String panelId) async {
+    const maxAttempts = 60;
+
+    for (var i = 0; i < maxAttempts; i++) {
+      await Future.delayed(Duration(seconds: 5));
+
+      try {
+        final status = await widget.apiService.getPanelStatus(
+          widget.projectId,
+          panelId,
+        );
+
+        if (status.status == 'complete') {
+          setState(() => completedPanels++);
+          return;
+        }
+
+        if (status.status == 'error') {
+          setState(() => failedPanels++);
+          return;
+        }
+      } catch (e) {
+        // Continue polling
+      }
+    }
+
+    // Timeout
+    setState(() => failedPanels++);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = completedPanels + failedPanels;
+    final total = widget.totalPanels;
+
+    return AlertDialog(
+      title: Text('Generating Panels'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LinearProgressIndicator(value: progress / total),
+          SizedBox(height: 16),
+          Text('$completedPanels / $total panels complete'),
+          if (failedPanels > 0)
+            Text(
+              '⚠️ $failedPanels failed',
+              style: TextStyle(color: Colors.orange),
+            ),
+        ],
+      ),
+      actions: [
+        if (isDone)
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Done'),
+          ),
+      ],
+    );
+  }
+}
+```
+
+**Key Points:**
+- \u2705 **Batch Processing**: Generates all panels in parallel
+- \u2705 **Dynamic Cost**: Calculates `panelCount × cost_per_panel`
+- \u2705 **Success-Only**: Each panel billed individually after R2 upload
+- \u2705 **Atomic Status**: No race conditions from concurrent updates
+- \u2705 **Progress Tracking**: Real-time UI feedback for all panels
+- \u2705 **Partial Success**: Handles mixed success/failure scenarios
+
+---
+
+### 15. Check Panel Status
+
+**Endpoint**: `GET /api/v1/panels/status/{project_id}/{panel_id}`
+
+**Request Headers**:
+```
+Authorization: Bearer sess_NWZhZmEx...
+```
+
+**Response (Complete)**:
+```json
+{
+  "panel_id": "panel_01",
+  "status": "complete",
+  "image_url": "https://pub-xxx.r2.dev/uploads/2025-12-19/output/143020_panel_01.png",
+  "thumb_url": "https://pub-xxx.r2.dev/uploads/2025-12-19/thumbnails/143020_panel_01_thumb.png"
+}
+```
+
+---
+
+### 16. Generate PDF (Async)
+
+> [!NOTE]
+> The generation process automatically includes your approved **Cover** as the first page, followed by the panels in order.
 
 **Endpoint**: `POST /api/v1/pdf/generate-async/{project_id}`
 
@@ -1127,7 +1705,7 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
-### 16. Check PDF Status
+### 17. Check PDF Status
 
 **Endpoint**: `GET /api/v1/pdf/status/{project_id}`
 
@@ -1144,16 +1722,19 @@ Authorization: Bearer sess_NWZhZmEx...
   "pdf_url": "https://pub-xxx.r2.dev/uploads/2025-12-19/output/161500_comic_69452c2f.pdf",
   "pages": [
     {
-      "page_number": 1,
+      "page_number": 2, // Starts at 2 because Cover is Page 1
       "panel_ids": ["panel_01", "panel_02", "panel_03", "panel_04"]
     }
   ]
 }
+
+> [!NOTE]
+> **Page 1** is always reserved for the **Cover** (if generation was approved). Panels start from **Page 2** onwards.
 ```
 
 ---
 
-### 17. Get Credits Balance
+### 18. Get Credits Balance
 
 **Endpoint**: `GET /api/v1/credits/balance`
 
@@ -1172,7 +1753,7 @@ Authorization: Bearer sess_NWZhZmEx...
 
 ---
 
-### 18. Get Credits History
+### 19. Get Credits History
 
 **Endpoint**: `GET /api/v1/credits/history`
 
@@ -1287,25 +1868,8 @@ class ComicGenerationWorkflow {
       await api.approveCharacters(projectId!);
       print('\n✅ All characters approved');
 
-      // === STEP 5: GENERATE PANELS ===i mean
-      print('\n🖼️ Generating all panels...');
-      await api.generateAllPanels(projectId!);
-
-      // Poll panels (check first panel as indicator)
-      while (true) {
-        await Future.delayed(Duration(seconds: 5));
-        final status = await api.checkPanelStatus(projectId!, 'panel_01');
-
-        if (status['status'] == 'complete') {
-          print('✅ All panels complete');
-          break;
-        } else {
-          print('⏳ Generating panels...');
-        }
-      }
-
-      // === STEP 6: GENERATE COVER ===
-      print('\n📕 Generating cover...');
+      // === STEP 5: GENERATE COVER ===
+      print('\n� Generating cover...');
       await api.generateCover(projectId!);
 
       while (true) {
@@ -1319,6 +1883,23 @@ class ComicGenerationWorkflow {
         } else if (cover.hasError) {
           print('❌ Cover failed: ${cover.error}');
           break;
+        }
+      }
+
+      // === STEP 6: GENERATE PANELS ===
+      print('\n�️ Generating all panels...');
+      await api.generateAllPanels(projectId!);
+
+      // Poll panels (check first panel as indicator)
+      while (true) {
+        await Future.delayed(Duration(seconds: 5));
+        final status = await api.checkPanelStatus(projectId!, 'panel_01');
+
+        if (status['status'] == 'complete') {
+          print('✅ All panels complete');
+          break;
+        } else {
+          print('⏳ Generating panels...');
         }
       }
 
